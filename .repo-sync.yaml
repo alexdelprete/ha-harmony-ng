@@ -47,10 +47,11 @@ vars:
   # ── Extras ──
   gitignore_extra: []
   # Raw Docker --mount strings appended to the devcontainer mounts.
-  # harmony-ng firmware clone (read-write) and private firmware notes (read-only).
+  # harmony-ng firmware clone and private firmware notes, both read-write: notes for the
+  # firmware session are saved to harmony-ng-data/release/drafts.
   devcontainer_extra_mounts:
     - "source=${localEnv:USERPROFILE:/home/alexdelprete}/dev/harmony-ng,target=/home/vscode/dev/harmony-ng,type=bind,consistency=cached"
-    - "source=${localEnv:USERPROFILE:/home/alexdelprete}/dev/harmony-ng-data,target=/home/vscode/dev/harmony-ng-data,type=bind,consistency=cached,readonly"
+    - "source=${localEnv:USERPROFILE:/home/alexdelprete}/dev/harmony-ng-data,target=/home/vscode/dev/harmony-ng-data,type=bind,consistency=cached"
   bug_extra_fields: []
   config_extra_links: []
 

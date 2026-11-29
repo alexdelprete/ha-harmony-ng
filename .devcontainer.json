@@ -42,7 +42,7 @@
         "source=${localEnv:USERPROFILE:/home/alexdelprete}/.claude,target=/home/vscode/.claude,type=bind,consistency=cached",
         "source=${localEnv:APPDATA:/home/alexdelprete/.config}/GitHub CLI,target=/home/vscode/.config/gh,type=bind,consistency=cached",
         "source=${localEnv:USERPROFILE:/home/alexdelprete}/dev/harmony-ng,target=/home/vscode/dev/harmony-ng,type=bind,consistency=cached",
-        "source=${localEnv:USERPROFILE:/home/alexdelprete}/dev/harmony-ng-data,target=/home/vscode/dev/harmony-ng-data,type=bind,consistency=cached,readonly"
+        "source=${localEnv:USERPROFILE:/home/alexdelprete}/dev/harmony-ng-data,target=/home/vscode/dev/harmony-ng-data,type=bind,consistency=cached"
     ],
     "features": {
         "ghcr.io/devcontainers/features/github-cli:1": {},
