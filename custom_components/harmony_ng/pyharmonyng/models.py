@@ -626,24 +626,71 @@ class HelpResult:
         )
 
 
+class UpdateState(StrEnum):
+    """State of the last firmware update since the Hub started."""
+
+    IDLE = "idle"
+    RUNNING = "running"
+    RESTARTING = "restarting"
+    FAILED = "failed"
+
+
 @dataclass(frozen=True, slots=True)
 class UpdateStatus:
-    """Firmware versions as the Hub's update endpoints report them."""
+    """Firmware versions and update state as the Hub's update endpoints report them.
+
+    `update_available` is the Hub's own answer, also for installing the same version
+    again (a repair) or a lower one; nobody else compares versions. A release with
+    `ota_installable` false is shown but installs with the release bundle only.
+    """
 
     current_version: str
     latest_version: str | None
     update_available: bool
     message: str
+    ota_installable: bool = True
+    release_url: str | None = None
+    next_major_version: str | None = None
+    channel: str | None = None
+    state: UpdateState = UpdateState.IDLE
+    step: str | None = None
+    target: str | None = None
+    error: str | None = None
+    kernel_incomplete: bool = False
+
+    @property
+    def updating(self) -> bool:
+        """Return whether an update runs or the Hub services restart after it."""
+        return self.state in (UpdateState.RUNNING, UpdateState.RESTARTING)
 
     @classmethod
     def from_json(cls, data: JsonDict) -> Self:
-        """Build from `GET /api/update-status` or the reply of `/api/update-check`."""
+        """Build from `GET /api/update-status` or the reply of `/api/update-check`.
+
+        Firmware before 3.1 has no `ota_installable` (every release installs) and
+        no `update_state` (only `updating`).
+        """
         latest = _opt_str(data, "remote_version", "latest_version")
+        next_major = _opt_str(data, "next_major_version")
+        target = _opt_str(data, "update_target")
+        try:
+            state = UpdateState(_str(data, "update_state"))
+        except ValueError:
+            state = UpdateState.RUNNING if _bool(data, "updating") else UpdateState.IDLE
         return cls(
             current_version=_str(data, "current_version", "version").lstrip("vV"),
             latest_version=latest.lstrip("vV") if latest else None,
             update_available=_bool(data, "update_available", "has_update"),
             message=_str(data, "message"),
+            ota_installable=_bool(data, "ota_installable", default=True),
+            release_url=_opt_str(data, "release_url"),
+            next_major_version=next_major.lstrip("vV") if next_major else None,
+            channel=_opt_str(data, "channel"),
+            state=state,
+            step=_opt_str(data, "update_step"),
+            target=target.lstrip("vV") if target else None,
+            error=_opt_str(data, "update_error"),
+            kernel_incomplete=_bool(data, "kernel_incomplete"),
         )
 
 

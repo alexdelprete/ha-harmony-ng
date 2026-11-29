@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 from datetime import timedelta
 import logging
+import time
+from typing import Any
 
 from homeassistant.components.update import (
     UpdateDeviceClass,
@@ -13,15 +17,17 @@ from homeassistant.components.update import (
 )
 from homeassistant.const import EntityCategory
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_call_later
 
 from . import HarmonyNgConfigEntry
-from .const import RELEASE_URL, UPDATE_CHECK_INTERVAL_HOURS
+from .const import DOMAIN, ISSUE_KERNEL_INCOMPLETE, RELEASE_URL, UPDATE_CHECK_INTERVAL_HOURS
 from .coordinator import HarmonyNgCoordinator
 from .entity import HarmonyNgEntity
-from .helpers import hub_call
-from .pyharmonyng import HarmonyNgError, UpdateStatus
+from .helpers import hub_error
+from .pyharmonyng import HarmonyNgBusyError, HarmonyNgError, UpdateState, UpdateStatus
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -30,6 +36,17 @@ SCAN_INTERVAL = timedelta(hours=UPDATE_CHECK_INTERVAL_HOURS)
 # retried after this, instead of waiting for the next daily check
 RETRY_AFTER = timedelta(minutes=15)
 PARALLEL_UPDATES = 1
+
+# An install runs 30 to 60 s, then the Hub services restart; the Hub ends a restart
+# that never finishes after 10 minutes
+POLL_INTERVAL = 3.0
+INSTALL_TIMEOUT = 600.0
+# The Hub writes "running" before it answers the install request; an older Hub may
+# never report a state, so its idle counts as the end after this
+SETTLE_TIME = 30.0
+# Hub replies to an install request that it refused with 409
+BUSY_UPDATING = "busy"
+BUSY_ACTIVITY_SWITCH = "activity_switch"
 
 FIRMWARE_DESCRIPTION = UpdateEntityDescription(
     key="firmware_update",
@@ -50,14 +67,14 @@ async def async_setup_entry(
 class HarmonyNgFirmwareUpdate(HarmonyNgEntity, UpdateEntity):
     """The Hub's harmony-ng release, checked once a day and installable from here.
 
-    The installed version comes from the coordinator's state. The latest version
-    comes from the Hub's own release check, which this entity polls, since the
-    Hub does not push it.
+    The installed version comes from the coordinator's state. Whether an update is
+    available, and whether it installs online, is the Hub's own answer from its
+    release check, which this entity polls since the Hub does not push it. The Hub
+    may offer the version it runs (a repair after a failed kernel write) or a lower
+    one, so versions are never compared here.
     """
 
-    _attr_supported_features = UpdateEntityFeature.INSTALL
     _attr_title = "harmony-ng"
-    _attr_release_url = RELEASE_URL
 
     def __init__(self, coordinator: HarmonyNgCoordinator) -> None:
         """Create the update entity of the Hub."""
@@ -67,11 +84,21 @@ class HarmonyNgFirmwareUpdate(HarmonyNgEntity, UpdateEntity):
         self._failing = False
         self._was_available = True
         self._retry_unsub: CALLBACK_TYPE | None = None
+        self._installing = False
+        self._hub_back = asyncio.Event()
 
     @property
     def should_poll(self) -> bool:
         """Poll the Hub's release check; everything else arrives by push."""
         return True
+
+    @property
+    def supported_features(self) -> UpdateEntityFeature:
+        """Offer Install only for a release the Hub installs online."""
+        features = UpdateEntityFeature.PROGRESS
+        if self._status is None or self._status.ota_installable:
+            features |= UpdateEntityFeature.INSTALL
+        return features
 
     @property
     def installed_version(self) -> str | None:
@@ -80,18 +107,87 @@ class HarmonyNgFirmwareUpdate(HarmonyNgEntity, UpdateEntity):
 
     @property
     def latest_version(self) -> str | None:
-        """Return the newest release the Hub knows about."""
-        if self._status is None:
+        """Return the release the Hub offers, the installed one when it offers none.
+
+        Home Assistant shows no update, and refuses to install, while the latest
+        version equals the installed one, so a repair of the same version gets a
+        version string of its own.
+        """
+        status = self._status
+        installed = self.installed_version
+        if status is None:
             return None
-        if self._status.latest_version:
-            return self._status.latest_version
-        # No version string: up to date means "same as installed", otherwise unknown.
-        return None if self._status.update_available else self.installed_version
+        if not status.update_available:
+            return installed
+        latest = status.latest_version
+        if latest is not None and latest == installed:
+            return f"{latest} (repair)"
+        # No version string from a Hub that offers an update: unknown
+        return latest
 
     @property
-    def extra_state_attributes(self) -> dict[str, str]:
-        """Expose the Hub's own message about the check."""
-        return {"message": self._status.message} if self._status else {}
+    def has_update(self) -> bool:
+        """Follow the Hub, which may also offer the same or a lower version."""
+        return self._status is not None and self._status.update_available
+
+    @property
+    def in_progress(self) -> bool:
+        """Return whether an update runs, started here or anywhere else."""
+        return self._installing or (self._status is not None and self._status.updating)
+
+    @property
+    def release_url(self) -> str:
+        """Return the release page the Hub names, the next major release's, or the list."""
+        status = self._status
+        if status is None:
+            return RELEASE_URL
+        if not status.update_available and status.next_major_version:
+            return f"{RELEASE_URL}/tag/v{status.next_major_version}"
+        return status.release_url or RELEASE_URL
+
+    @property
+    def release_summary(self) -> str | None:
+        """Say what the user has to do when Install is not the way."""
+        status = self._status
+        if status is None:
+            return None
+        if status.kernel_incomplete:
+            return (
+                "The last update could not write the system kernel. Run the update again "
+                "and do not restart the Hub before it has finished."
+            )
+        if status.update_available and not status.ota_installable:
+            return "This release installs with the release bundle, not as an online update."
+        if status.update_available and status.latest_version == self.installed_version:
+            return "Run the update again to finish the previous one."
+        if status.next_major_version:
+            return (
+                f"harmony-ng {status.next_major_version} is available. It is a new system "
+                "and installs with the release bundle, not as an online update."
+            )
+        return None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose the Hub's message about the check and the state of an update."""
+        status = self._status
+        if status is None:
+            return {}
+        attributes: dict[str, Any] = {
+            "message": status.message,
+            "update_state": status.state.value,
+        }
+        if status.channel:
+            attributes["channel"] = status.channel
+        if status.next_major_version:
+            attributes["next_major_version"] = status.next_major_version
+        if status.step:
+            attributes["update_step"] = status.step
+        if status.error:
+            attributes["update_error"] = status.error
+        if status.kernel_incomplete:
+            attributes["kernel_incomplete"] = True
+        return attributes
 
     async def async_added_to_hass(self) -> None:
         """Run the first release check without holding the platform setup."""
@@ -114,6 +210,9 @@ class HarmonyNgFirmwareUpdate(HarmonyNgEntity, UpdateEntity):
 
     async def async_update(self) -> None:
         """Ask the Hub to check for a release; retry soon when the check fails."""
+        if self._installing:
+            # The install follows the update itself and checks when it ends
+            return
         self._checked_version = self.installed_version
         try:
             status = await self.coordinator.transport.update_check()
@@ -127,7 +226,29 @@ class HarmonyNgFirmwareUpdate(HarmonyNgEntity, UpdateEntity):
             _LOGGER.info("The Hub's release check works again")
         self._failing = False
         self._cancel_retry()
+        self._set_status(status)
+
+    def _set_status(self, status: UpdateStatus) -> None:
         self._status = status
+        self._refresh_kernel_issue(status.kernel_incomplete)
+
+    def _refresh_kernel_issue(self, incomplete: bool) -> None:
+        """Raise the repair while the Hub's kernel partition holds no bootable kernel."""
+        entry = self.coordinator.config_entry
+        with ir.async_refresh_issues(
+            self.hass, DOMAIN, issue_ids=[ISSUE_KERNEL_INCOMPLETE], config_entry_id=entry.entry_id
+        ):
+            if incomplete:
+                ir.async_create_issue(
+                    self.hass,
+                    DOMAIN,
+                    ISSUE_KERNEL_INCOMPLETE,
+                    config_entry_id=entry.entry_id,
+                    is_fixable=False,
+                    severity=ir.IssueSeverity.ERROR,
+                    translation_key=ISSUE_KERNEL_INCOMPLETE,
+                    translation_placeholders={"name": entry.title},
+                )
 
     def _schedule_retry(self) -> None:
         self._cancel_retry()
@@ -144,8 +265,68 @@ class HarmonyNgFirmwareUpdate(HarmonyNgEntity, UpdateEntity):
             self._retry_unsub = None
 
     async def async_install(self, version: str | None, backup: bool, **kwargs: object) -> None:
-        """Install the release; the Hub restarts and reconnects on its own."""
-        await hub_call(self.coordinator.transport.update_apply())
+        """Start the update on the Hub and follow it until it has ended.
+
+        The Hub answers at once and installs in the background for 30 to 60 s, then
+        restarts its services. An update that runs already (another client, an
+        earlier click) is followed the same way.
+        """
+        try:
+            await self.coordinator.transport.update_apply()
+        except HarmonyNgBusyError as err:
+            if err.status == BUSY_ACTIVITY_SWITCH:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN, translation_key="update_activity_switch"
+                ) from err
+            if err.status != BUSY_UPDATING:
+                raise hub_error(err) from err
+            _LOGGER.debug("An update runs on the Hub already; following it")
+        except HarmonyNgError as err:
+            raise hub_error(err) from err
+        self._installing = True
+        self._hub_back.clear()
+        self.async_write_ha_state()
+        try:
+            await self._async_follow_update()
+        finally:
+            self._installing = False
+        # Fresh versions, and the result where the state could not be followed
+        await self.async_update()
+        status = self._status
+        if status is not None and status.state is UpdateState.FAILED:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="update_failed",
+                translation_placeholders={"error": status.error or status.message},
+            )
+
+    async def _async_follow_update(self) -> None:
+        """Return once the Hub's update ended, or after the time an update may take."""
+        transport = self.coordinator.transport
+        started = time.monotonic()
+        seen_active = False
+        while (elapsed := time.monotonic() - started) < INSTALL_TIMEOUT:
+            await asyncio.sleep(POLL_INTERVAL)
+            try:
+                status = await transport.update_status()
+            except HarmonyNgError:
+                # The Hub services restart: expected, keep asking
+                seen_active = True
+                continue
+            if status is None:
+                # No read of the state without a release check (MQTT): wait for the Hub
+                # to come back after its restart; the check that follows tells the result
+                with contextlib.suppress(TimeoutError):
+                    async with asyncio.timeout(INSTALL_TIMEOUT - elapsed):
+                        await self._hub_back.wait()
+                return
+            self._set_status(status)
+            self.async_write_ha_state()
+            if status.updating:
+                seen_active = True
+            elif seen_active or time.monotonic() - started >= SETTLE_TIME:
+                return
+        _LOGGER.warning("The Hub's update did not end within %s s", INSTALL_TIMEOUT)
 
     @callback
     def _handle_coordinator_update(self) -> None:
@@ -153,6 +334,11 @@ class HarmonyNgFirmwareUpdate(HarmonyNgEntity, UpdateEntity):
         available = self.available
         came_back = available and not self._was_available
         self._was_available = available
+        if self._installing:
+            if came_back:
+                self._hub_back.set()
+            super()._handle_coordinator_update()
+            return
         version_changed = (
             self._checked_version is not None and self.installed_version != self._checked_version
         )

@@ -127,7 +127,12 @@ class HarmonyNgClient:
         if status in (401, 403):
             raise HarmonyNgAuthError(_error_message(data, "authentication required"))
         if status == 409:
-            raise HarmonyNgBusyError(_error_message(data, "the Hub is busy"))
+            raise HarmonyNgBusyError(
+                _error_message(data, "the Hub is busy"),
+                status=str(data["status"])
+                if isinstance(data, Mapping) and data.get("status")
+                else None,
+            )
         if status >= 400:
             raise HarmonyNgApiError(_error_message(data, f"HTTP {status}"), code=status)
         if isinstance(data, Mapping) and (data.get("ok") is False or data.get("success") is False):
@@ -292,7 +297,7 @@ class HarmonyNgClient:
         await self._post("/api/activity/help/answer", {"device": device_id, "on": on})
 
     async def get_update_status(self) -> UpdateStatus:
-        """Return the running and the last known remote firmware versions."""
+        """Return the versions and the state of a running update; checks nothing."""
         return UpdateStatus.from_json(await self._get("/api/update-status"))
 
     async def update_check(self) -> UpdateStatus:
@@ -302,7 +307,14 @@ class HarmonyNgClient:
         )
 
     async def update_apply(self) -> None:
-        """Install the available release; the Hub restarts its services."""
+        """Install the available release; the Hub restarts its services.
+
+        The update runs in the background; follow it with `get_update_status`.
+
+        Raises:
+            HarmonyNgBusyError: an update runs already (`status` busy), or an
+                activity switch holds it back (`status` activity_switch).
+        """
         await self._post("/api/update-apply")
 
     async def ir_capture(self, enabled: bool) -> None:

@@ -365,6 +365,16 @@ async def test_command_errors(
 ) -> None:
     await setup_mqtt(hass, mqtt_entry)
     transport = mqtt_entry.runtime_data.coordinator.transport
+    with pytest.raises(HarmonyNgBusyError) as info:
+        await answer(
+            hass,
+            mqtt_mock,
+            transport.update_apply,
+            {"ok": False, "code": 409, "status": "busy", "error": "already running"},
+        )
+    assert info.value.status == "busy"
+    # No read of the update state without a release check
+    assert await transport.update_status() is None
     # Firmware before the request queue refuses a start during a transition
     with pytest.raises(HarmonyNgBusyError, match="busy"):
         await answer(

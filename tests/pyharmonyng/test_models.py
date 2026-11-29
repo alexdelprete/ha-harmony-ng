@@ -22,6 +22,7 @@ from custom_components.harmony_ng.pyharmonyng import (
     RfSlot,
     RfStatus,
     Snapshot,
+    UpdateState,
     UpdateStatus,
 )
 from custom_components.harmony_ng.pyharmonyng.models import _bool, _int, _opt_int, _opt_str, _str
@@ -268,6 +269,51 @@ def test_update_status_and_ir_signal() -> None:
     assert signal.timings[:2] == (9000, -4500)
     assert IrSignal.from_json({"timings": ["x", 1.5], "frequency": "36000"}) == IrSignal(
         (1,), 36000
+    )
+
+
+def test_update_status_v31() -> None:
+    """Firmware 3.1 reports whether a release installs online and the state of an update."""
+    data = load_json("update_status_v31")
+    status = UpdateStatus.from_json(data)
+    assert status.latest_version == "3.1.2"
+    assert status.update_available is False
+    assert status.ota_installable is True
+    assert status.release_url == "https://github.com/iranl/harmony-ng/releases/tag/v3.1.2"
+    assert status.next_major_version == "4.0.0"
+    assert status.channel == "stable"
+    assert status.state is UpdateState.IDLE
+    assert not status.updating
+    assert status.kernel_incomplete is False
+
+    running = UpdateStatus.from_json(
+        {**data, "update_state": "running", "updating": True, "update_step": "[*] Downloading"}
+    )
+    assert running.updating
+    assert running.step == "[*] Downloading"
+    restarting = UpdateStatus.from_json(
+        {**data, "update_state": "restarting", "update_target": "v3.1.3"}
+    )
+    assert restarting.updating
+    assert restarting.target == "3.1.3"
+    failed = UpdateStatus.from_json(
+        {**data, "update_state": "failed", "update_error": "[-] flash full"}
+    )
+    assert failed.state is UpdateState.FAILED
+    assert failed.error == "[-] flash full"
+    assert not failed.updating
+    assert UpdateStatus.from_json({**data, "next_major_version": ""}).next_major_version is None
+    assert UpdateStatus.from_json({**data, "ota_installable": False}).ota_installable is False
+
+
+def test_update_status_before_v31() -> None:
+    """No ota_installable: every release installs; no update_state: from updating."""
+    status = UpdateStatus.from_json(load_json("update_status"))
+    assert status.ota_installable is True
+    assert status.state is UpdateState.IDLE
+    assert UpdateStatus.from_json({"updating": True}).state is UpdateState.RUNNING
+    assert UpdateStatus.from_json({"update_state": "later", "updating": False}).state is (
+        UpdateState.IDLE
     )
 
 

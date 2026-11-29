@@ -282,6 +282,10 @@ class MqttTransport:
             await self._command("update_check", time_limit=UPDATE_CHECK_TIMEOUT)
         )
 
+    async def update_status(self) -> None:
+        """MQTT has no read of the update state that does not run a release check."""
+        return
+
     async def update_apply(self) -> None:
         """Install the available release."""
         await self._command("update_apply")
@@ -476,7 +480,7 @@ class MqttTransport:
             code = int(reply.get("code") or 0)
             error = str(reply.get("error") or f"{action} refused")
             if code == 409:
-                raise HarmonyNgBusyError(error)
+                raise HarmonyNgBusyError(error, status=str(reply.get("status") or "") or None)
             if code in (401, 403):
                 raise HarmonyNgAuthError(error)
             raise HarmonyNgApiError(error, code=code or None)

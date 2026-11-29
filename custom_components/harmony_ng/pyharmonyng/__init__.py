@@ -70,6 +70,7 @@ from .models import (
     RfSlot,
     RfStatus,
     Snapshot,
+    UpdateState,
     UpdateStatus,
 )
 
@@ -135,6 +136,7 @@ __all__ = [
     "RfStatus",
     "RfStatusEvent",
     "Snapshot",
+    "UpdateState",
     "UpdateStatus",
     "parse",
 ]

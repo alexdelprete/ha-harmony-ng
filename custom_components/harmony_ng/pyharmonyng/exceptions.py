@@ -16,7 +16,16 @@ class HarmonyNgAuthError(HarmonyNgError):
 
 
 class HarmonyNgBusyError(HarmonyNgError):
-    """The orchestrator holds the interlock (HTTP 409 or a busy acknowledgement)."""
+    """The Hub refused because something runs (HTTP 409 or a busy acknowledgement).
+
+    `status` is the Hub's own reason when it gives one: `busy` while a firmware
+    update runs, `activity_switch` while an activity switch holds an update back.
+    """
+
+    def __init__(self, message: str, *, status: str | None = None) -> None:
+        """Store the Hub's error text and its reason, when there is one."""
+        super().__init__(message)
+        self.status = status
 
 
 class HarmonyNgApiError(HarmonyNgError):

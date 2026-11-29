@@ -44,6 +44,8 @@ class FakeHub:
         self.frames_on_connect: list[dict[str, Any]] = []
         self.ack_error: str | None = None
         self.ack_fields: dict[str, Any] = {}
+        # Send ack_fields with an error acknowledgement too
+        self.ack_error_fields = False
         self.silent_acks = False
         self.actions: list[dict[str, Any]] = []
         self.connections = 0
@@ -141,7 +143,7 @@ class FakeHub:
                 reply["msgId"] = msg_id
             if self.ack_error is not None:
                 reply["error"] = self.ack_error
-            else:
+            if self.ack_error is None or self.ack_error_fields:
                 reply.update(self.ack_fields)
             await ws.send_json(reply)
 

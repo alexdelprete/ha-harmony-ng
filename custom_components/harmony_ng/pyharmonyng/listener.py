@@ -188,8 +188,8 @@ class HarmonyNgListener:
             self._pending.pop(msg_id, None)
         if reply.get("type") == FRAME_ACK and reply.get("ok") is False:
             error = str(reply.get("error") or f"{action} refused")
-            if "busy" in error.casefold():
-                raise HarmonyNgBusyError(error)
+            if reply.get("code") == 409 or "busy" in error.casefold():
+                raise HarmonyNgBusyError(error, status=str(reply.get("status") or "") or None)
             raise HarmonyNgApiError(error)
         return reply
 

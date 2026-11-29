@@ -254,6 +254,15 @@ async def test_ack_errors(
     hub.ack_error = "unknown device"
     with pytest.raises(HarmonyNgApiError, match="unknown device"):
         await listener.send_command("x", "y")
+    # A 409 is busy whatever its text, with the Hub's reason
+    hub.ack_error = "An activity switch is running"
+    hub.ack_fields = {"code": 409, "status": "activity_switch"}
+    hub.ack_error_fields = True
+    with pytest.raises(HarmonyNgBusyError) as info:
+        await listener.send_action("update_apply")
+    assert info.value.status == "activity_switch"
+    hub.ack_error_fields = False
+    hub.ack_fields = {}
     hub.ack_error = ""
     with pytest.raises(HarmonyNgApiError, match="refused"):
         await listener.send_command("x", "y")

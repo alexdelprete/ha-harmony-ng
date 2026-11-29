@@ -461,10 +461,31 @@ the address lowercased and colons removed.
 | event | `button` | Remote | none | event types `press`, `release`; device class button | fired on `ButtonEvent` for the slot; attributes `button`, `device_id`, `command`, `source` | slot active |
 | infrared | `ir_front`, `ir_jack1`, `ir_jack2` | Hub | none | emitter; jacks disabled by default | `InfraredEmitterEntity.async_send_command`: `ir_raw(command.modulation, command.get_raw_timings(), port, command.repeat_count)` with port 1, 2, 4 | `ir_raw` capability |
 | infrared | `ir_receiver` | Hub | none | receiver; disabled by default | turns the Hub's capture on in `async_added_to_hass` and off on removal; every `ir_received` event becomes `InfraredReceivedSignal(timings, modulation)`. As built: the mode is off after every Hub start, so the receiver turns it on again when the Hub comes back or a new hub object reports it off, follows the `ir_capture` event, and retries a failed start every 30 s while the Hub does not report it on (0.1.5) | `ir_capture` capability |
-| update | `firmware_update` | Hub | config | firmware; `INSTALL` | installed = `hub.version`; latest from the Hub's release check, polled every 24 h and run on add, after an install and when the Hub comes back with a new version; `install` calls `update_apply` | always |
+| update | `firmware_update` | Hub | config | firmware; `INSTALL` | installed = `hub.version`; latest from the Hub's release check, polled every 24 h and run on add, after an install and when the Hub comes back with a new version; `install` calls `update_apply`. As built (0.1.12): follows the Hub's `update_available` and `ota_installable`, reports progress, see the paragraph after this table | always |
 | remote | `remote` of each configured device | child device | none | assumed state, no activity feature | `send_command` without naming the device; `turn_on` sends PowerOn else PowerToggle, `turn_off` PowerOff else PowerToggle; attributes commands, manufacturer, model, type | device still in the inventory |
 
 <!-- pyml enable md013 -->
+
+**As built** (0.1.12, firmware 3.1 and later): the update entity takes the Hub's
+`update_available` as the answer and never compares versions, since the Hub may offer the version it
+runs (a repair after a failed kernel write, or the kernel step not run) or a lower one. Home
+Assistant shows no update and refuses to install while the latest version equals the installed
+one, so a repair's latest version reads `<version> (repair)`; `has_update` returns
+`update_available`. A release with `ota_installable` false is shown with its `release_url` and
+without the `INSTALL` feature; `next_major_version` is an attribute, with the release summary and
+the release page of that version while nothing else is offered. The entity declares `PROGRESS`:
+`in_progress` is true from the install request until the update ended, and while a release check
+reports `update_state` `running` or `restarting` (an update started elsewhere). `async_install`
+posts `update_apply` (a `409` with `status` `busy` means an update runs already and is followed; one
+with `status` `activity_switch` is the translated error `update_activity_switch`), then reads
+`update-status` every 3 s for up to 10 minutes, connection errors during the restart included. It
+ends at a state that is not `running` or `restarting` once it has seen one of those or a connection
+loss (or after 30 s, for a Hub that reports no state), then runs one release check; `failed` raises
+`update_failed` with `update_error`. MQTT has no read of the update state without a release check,
+so there the install waits for the Hub to come back after its restart (or 10 minutes) and the
+check that follows tells the result. `update_step`, `update_error`, `update_state` and `channel`
+are attributes. `kernel_incomplete` raises the error-level repair issue `kernel_incomplete`, in a
+refresh set of its own, until a check reports it false.
 
 `parallel_updates`: 0 on sensor, binary_sensor and event; 1 on remote, select, button and
 infrared, because the Hub serialises commands and a 409 would otherwise surface as an error.

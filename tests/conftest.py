@@ -49,11 +49,14 @@ class FakeTransport:
         )
         self.inventory = Inventory.from_json(load_json("inventory"))
         self.help_result = HelpResult.from_json(load_json("help"))
-        self.update_status = UpdateStatus.from_json(
+        self.release_status = UpdateStatus.from_json(
             {**load_json("update_status"), "message": load_json("update_check")["message"]}
         )
         self.calls: list[tuple[str, tuple[Any, ...]]] = []
         self.errors: dict[str, Exception] = {}
+        # What update_status returns while an update runs, one per call
+        self.progress: list[UpdateStatus | Exception] = []
+        self.reads_update_status = True
         self.connect_error: Exception | None = None
         self._connected = False
         self.on_event: Any = None
@@ -140,7 +143,19 @@ class FakeTransport:
 
     async def update_check(self) -> UpdateStatus:
         self._record("update_check")
-        return self.update_status
+        return self.release_status
+
+    async def update_status(self) -> UpdateStatus | None:
+        """Return the next status of `progress` (an exception is raised), else the release's."""
+        self._record("update_status")
+        if not self.reads_update_status:
+            return None
+        if self.progress:
+            step = self.progress.pop(0)
+            if isinstance(step, Exception):
+                raise step
+            return step
+        return self.release_status
 
     async def update_apply(self) -> None:
         self._record("update_apply")

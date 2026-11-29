@@ -357,6 +357,12 @@
     },
     "no_power_command": {
       "message": "{device} has no power command."
+    },
+    "update_activity_switch": {
+      "message": "The Hub is switching activities. Start the update again when the switch has finished."
+    },
+    "update_failed": {
+      "message": "The firmware update failed: {error}"
     }
   },
   "issues": {
@@ -378,6 +384,10 @@
           }
         }
       }
+    },
+    "kernel_incomplete": {
+      "title": "{name}: the firmware update did not finish",
+      "description": "The last firmware update could not write the Hub's system kernel, so the Hub may not start again after a restart. Run the update again from the Hub's firmware update entity and do not restart or unplug the Hub before it has finished."
     }
   }
 }
