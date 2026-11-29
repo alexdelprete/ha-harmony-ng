@@ -32,6 +32,7 @@ from custom_components.harmony_ng.pyharmonyng import (
     HarmonyNgBusyError,
     HarmonyNgConnectionError,
     KeyAction,
+    UpdateState,
 )
 from custom_components.harmony_ng.transport.mqtt import MqttTransport
 from homeassistant.config_entries import ConfigEntryState
@@ -597,3 +598,36 @@ async def test_update_and_capture(
     )
     await hass.async_block_till_done()
     assert received[0].modulation == 38000
+
+
+@pytest.mark.usefixtures("mqtt_mock")
+async def test_update_state_by_push(hass: HomeAssistant, mqtt_entry: MockConfigEntry) -> None:
+    """Firmware with capability update_state republishes <base>/hub on every change."""
+    hub = json.loads(retained_payloads()[f"{BASE}/hub"])
+    hub["capabilities"] = [*hub.get("capabilities", []), "update_state"]
+    hub.update({"updating": False, "update_state": "idle"})
+    payloads = retained_payloads()
+    payloads[f"{BASE}/hub"] = json.dumps(hub)
+    await setup_mqtt(hass, mqtt_entry, payloads)
+    coordinator = mqtt_entry.runtime_data.coordinator
+    entity = "update.living_room_hub_firmware"
+    assert hass.states.get(entity).attributes["in_progress"] is False
+
+    async_fire_mqtt_message(
+        hass, f"{BASE}/hub", json.dumps({**hub, "updating": True, "update_state": "running"})
+    )
+    await hass.async_block_till_done()
+    assert coordinator.data.hub.update_state is UpdateState.RUNNING
+    assert hass.states.get(entity).attributes["in_progress"] is True
+
+    async_fire_mqtt_message(
+        hass,
+        f"{BASE}/hub",
+        json.dumps(
+            {**hub, "updating": False, "update_state": "failed", "update_error": "[-] flash full"}
+        ),
+    )
+    await hass.async_block_till_done()
+    attributes = hass.states.get(entity).attributes
+    assert attributes["in_progress"] is False
+    assert coordinator.data.hub.update_error == "[-] flash full"

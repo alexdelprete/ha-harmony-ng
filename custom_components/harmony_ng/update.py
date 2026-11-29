@@ -27,7 +27,13 @@ from .const import DOMAIN, ISSUE_KERNEL_INCOMPLETE, RELEASE_URL, UPDATE_CHECK_IN
 from .coordinator import HarmonyNgCoordinator
 from .entity import HarmonyNgEntity
 from .helpers import hub_error
-from .pyharmonyng import HarmonyNgBusyError, HarmonyNgError, UpdateState, UpdateStatus
+from .pyharmonyng import (
+    CAP_UPDATE_STATE,
+    HarmonyNgBusyError,
+    HarmonyNgError,
+    UpdateState,
+    UpdateStatus,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -88,6 +94,11 @@ class HarmonyNgFirmwareUpdate(HarmonyNgEntity, UpdateEntity):
         self._retry_unsub: CALLBACK_TYPE | None = None
         self._installing = False
         self._hub_back = asyncio.Event()
+        # Following an install by push: a hub object changed, and what it showed so far
+        self._hub_changed = asyncio.Event()
+        self._seen_active = False
+        self._seen_restart = False
+        self._pushed_updating = False
 
     @property
     def should_poll(self) -> bool:
@@ -133,9 +144,23 @@ class HarmonyNgFirmwareUpdate(HarmonyNgEntity, UpdateEntity):
         return self._status is not None and self._status.update_available
 
     @property
+    def _pushed_state(self) -> UpdateState | None:
+        """Return the update state the Hub pushes in its hub object; None without it."""
+        hub = self.state_data.hub
+        return hub.update_state if hub.has(CAP_UPDATE_STATE) else None
+
+    @property
     def in_progress(self) -> bool:
-        """Return whether an update runs, started here or anywhere else."""
-        return self._installing or (self._status is not None and self._status.updating)
+        """Return whether an update runs, started here or anywhere else.
+
+        From the pushed hub object when the Hub sends it, else from the last check.
+        """
+        if self._installing:
+            return True
+        pushed = self._pushed_state
+        if pushed is not None:
+            return pushed in (UpdateState.RUNNING, UpdateState.RESTARTING)
+        return self._status is not None and self._status.updating
 
     @property
     def release_url(self) -> str:
@@ -175,18 +200,21 @@ class HarmonyNgFirmwareUpdate(HarmonyNgEntity, UpdateEntity):
         status = self._status
         if status is None:
             return {}
-        attributes: dict[str, Any] = {
-            "message": status.message,
-            "update_state": status.state.value,
-        }
+        pushed = self._pushed_state
+        hub = self.state_data.hub
+        state = pushed or status.state
+        error = (hub.update_error if pushed is not None else status.error) or None
+        attributes: dict[str, Any] = {"message": status.message, "update_state": state.value}
         if status.channel:
             attributes["channel"] = status.channel
         if status.next_major_version:
             attributes["next_major_version"] = status.next_major_version
-        if status.step:
+        if status.step and state is UpdateState.RUNNING:
             attributes["update_step"] = status.step
-        if status.error:
-            attributes["update_error"] = status.error
+        if pushed is UpdateState.RESTARTING and hub.update_target:
+            attributes["update_target"] = hub.update_target
+        if error and state is UpdateState.FAILED:
+            attributes["update_error"] = error
         if status.kernel_incomplete:
             attributes["kernel_incomplete"] = True
         return attributes
@@ -229,9 +257,10 @@ class HarmonyNgFirmwareUpdate(HarmonyNgEntity, UpdateEntity):
         self._failing = False
         self._cancel_retry()
         self._set_status(status)
-        if status.updating:
+        if status.updating and self._pushed_state is None:
             # Started elsewhere (the web UI, another client): follow it, so the
-            # progress ends with the update and not with the next daily check
+            # progress ends with the update and not with the next daily check (a Hub
+            # that pushes its update state ends it by itself)
             self.coordinator.config_entry.async_create_background_task(
                 self.hass, self._async_follow_running(), "harmony_ng update follow"
             )
@@ -292,21 +321,34 @@ class HarmonyNgFirmwareUpdate(HarmonyNgEntity, UpdateEntity):
         except HarmonyNgError as err:
             raise hub_error(err) from err
         await self._async_follow_to_the_end()
-        status = self._status
-        if status is not None and status.state is UpdateState.FAILED:
+        if (error := self._failure()) is not None:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="update_failed",
-                translation_placeholders={"error": status.error or status.message},
+                translation_placeholders={"error": error},
             )
+
+    def _failure(self) -> str | None:
+        """Return why the last update failed, None when it did not."""
+        hub = self.state_data.hub
+        if self._pushed_state is UpdateState.FAILED:
+            return hub.update_error or "the Hub reports no error line"
+        status = self._status
+        if status is not None and status.state is UpdateState.FAILED:
+            return status.error or status.message
+        return None
 
     async def _async_follow_to_the_end(self) -> None:
         """Follow the running update, then check: fresh versions and the result."""
         self._installing = True
         self._hub_back.clear()
+        self._seen_active = self._seen_restart = False
         self.async_write_ha_state()
         try:
-            await self._async_follow_update()
+            if self._pushed_state is not None:
+                await self._async_follow_by_push()
+            else:
+                await self._async_follow_update()
         finally:
             self._installing = False
         await self.async_update()
@@ -316,6 +358,37 @@ class HarmonyNgFirmwareUpdate(HarmonyNgEntity, UpdateEntity):
             return
         await self._async_follow_to_the_end()
         self.async_write_ha_state()
+
+    async def _async_follow_by_push(self) -> None:
+        """Return once the pushed update state shows the end, or after the time it may take.
+
+        A good update goes running, restarting, then the new daemon starts at idle; a
+        repair of the same version shows no restarting (the old daemon reports idle,
+        then restarts). A failed one goes running, failed. When the install request
+        returns, the hub object may still hold a failed state from an earlier run, and
+        an update.sh from an older release shows a short idle before failed: so failed
+        counts once the update was seen running, and idle once a restart was seen
+        (restarting, or the Hub gone and back) or the version changed.
+        """
+        started = time.monotonic()
+        version = self.installed_version
+        while (elapsed := time.monotonic() - started) < INSTALL_TIMEOUT:
+            pushed = self._pushed_state
+            if self.available:
+                settled = elapsed >= SETTLE_TIME
+                if pushed is UpdateState.FAILED and (self._seen_active or settled):
+                    return
+                if pushed is UpdateState.IDLE and (
+                    self._seen_restart
+                    or self.installed_version != version
+                    or (settled and not self._seen_active)
+                ):
+                    return
+            self._hub_changed.clear()
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(min(POLL_INTERVAL, INSTALL_TIMEOUT - elapsed)):
+                    await self._hub_changed.wait()
+        _LOGGER.warning("The Hub's update did not end within %s s", INSTALL_TIMEOUT)
 
     async def _async_follow_update(self) -> None:
         """Return once the Hub's update ended, or after the time an update may take."""
@@ -351,11 +424,26 @@ class HarmonyNgFirmwareUpdate(HarmonyNgEntity, UpdateEntity):
         available = self.available
         came_back = available and not self._was_available
         self._was_available = available
+        pushed = self._pushed_state
+        updating = pushed in (UpdateState.RUNNING, UpdateState.RESTARTING)
         if self._installing:
+            if not available or pushed is UpdateState.RESTARTING:
+                self._seen_restart = True
+            if updating or not available:
+                self._seen_active = True
             if came_back:
                 self._hub_back.set()
+            self._hub_changed.set()
+            self._pushed_updating = updating
             super()._handle_coordinator_update()
             return
+        if self._pushed_updating and not updating and available:
+            # An update started elsewhere ended: fresh versions and its result
+            self._pushed_updating = False
+            self._start_check()
+            super()._handle_coordinator_update()
+            return
+        self._pushed_updating = updating
         version_changed = (
             self._checked_version is not None and self.installed_version != self._checked_version
         )

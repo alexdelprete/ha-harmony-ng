@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is followed instead of failing; an update refused during an activity switch says so.
 - A repair issue while a firmware update has left the Hub without a bootable kernel, asking to
   run the update again without restarting the Hub.
+- On firmware that pushes its update state (harmony-ng v4 and later), the install's progress and
+  its result arrive at once on the WebSocket and on MQTT, without polling; a failed install over
+  MQTT is reported when it fails instead of after ten minutes.
 
 ### Changed
 

@@ -4,7 +4,10 @@ The files under fixtures/firmware are copied unchanged from the harmony-ng
 firmware's tests/fixtures/ha, which the firmware builds with its real writers
 (the RF status builder, hub_btstack's status file, a real infrared capture), at
 branch fix/activity-request-queue (#105, 6c480ce), upstream main plus the activity
-request queue, whose activity_state carries the queued request.
+request queue, whose activity_state carries the queued request. snapshot.json,
+status.json and mqtt_retained.json, with update_status_response.json and
+ws_update_state.ndjson, come from upstream main at #326 (6e068116), which pushes the
+firmware update state.
 The other fixtures are shaped for the integration tests; these keep the parsing
 honest about the key names the firmware really uses.
 """
@@ -15,6 +18,7 @@ from datetime import UTC, datetime
 
 from custom_components.harmony_ng.pyharmonyng import (
     CAP_IR_CAPTURE,
+    CAP_UPDATE_STATE,
     Activity,
     BtStatus,
     Device,
@@ -25,6 +29,9 @@ from custom_components.harmony_ng.pyharmonyng import (
     IrSignal,
     RfStatus,
     Snapshot,
+    UpdateState,
+    UpdateStateEvent,
+    UpdateStatus,
     parse,
 )
 
@@ -45,7 +52,7 @@ def test_status() -> None:
     status = HubStatus.from_json(load_json(FIRMWARE + "status"))
     assert status.hub_id == "20140101120000-000001"
     assert status.api_version >= 2
-    assert status.boot_time == datetime.fromtimestamp(1794174077, tz=UTC)
+    assert status.boot_time == datetime.fromtimestamp(1795741276, tz=UTC)
     assert status.has(CAP_IR_CAPTURE)
     # Off after every Hub start: the receiver entity turns it on again
     assert status.ir_capture is False
@@ -170,3 +177,35 @@ async def test_ir_capture_and_raw(client: HarmonyNgClient, hub: FakeHub) -> None
         ("POST", "/api/ir-capture", {"enabled": True}),
         ("POST", "/api/ir-raw", request),
     ]
+
+
+def test_update_state_pushed() -> None:
+    """Firmware with capability update_state: the hub object, its event and the action."""
+    status = HubStatus.from_json(load_json(FIRMWARE + "status"))
+    assert status.has(CAP_UPDATE_STATE)
+    assert status.update_state is UpdateState.IDLE
+    snapshot = Snapshot.from_json(load_json(FIRMWARE + "snapshot"))
+    assert snapshot.hub.has(CAP_UPDATE_STATE)
+    assert snapshot.hub.update_state is UpdateState.IDLE
+    retained = HubStatus.from_json(load_json(FIRMWARE + "mqtt_retained")["harmony/hub/hub"])
+    assert retained.update_state is UpdateState.IDLE
+
+    events = [parse(frame) for frame in load_frames(FIRMWARE + "ws_update_state")]
+    assert all(isinstance(event, UpdateStateEvent) for event in events)
+    assert [(e.state, e.target, e.error) for e in events] == [
+        (UpdateState.RUNNING, None, None),
+        (
+            UpdateState.FAILED,
+            None,
+            "[-] Update refused: no valid release signature. Nothing was changed.",
+        ),
+        (UpdateState.RESTARTING, "99.0.0", None),
+        (UpdateState.IDLE, None, None),
+    ]
+
+    replies = load_json(FIRMWARE + "update_status_response")
+    failed = UpdateStatus.from_json(replies["ws_response"])
+    assert failed.state is UpdateState.FAILED
+    assert failed.error == "[-] Update refused: no valid release signature. Nothing was changed."
+    assert failed.next_major_version is None
+    assert UpdateStatus.from_json(replies["mqtt_response"]).state is UpdateState.IDLE

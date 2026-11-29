@@ -489,6 +489,21 @@ check that follows tells the result. `update_step`, `update_error`, `update_stat
 are attributes. `kernel_incomplete` raises the error-level repair issue `kernel_incomplete`, in a
 refresh set of its own, until a check reports it false.
 
+With capability `update_state` (firmware PR #326, from v4) the hub object carries `updating`,
+`update_state`, `update_target` (while `restarting`) and `update_error` (when `failed`): in
+`GET /api/status`, the snapshot's `hub` and the retained MQTT `<base>/hub`, which the Hub republishes on
+every change; the WebSocket also sends the event `update_state`. `HubStatus` holds the fields and
+`UpdateStateEvent` applies them. With the capability, `in_progress`, the state and the error come from
+the pushed hub object, an update started elsewhere ends by itself (and a check runs when it does),
+and an install is followed by push on both transports, without `update-status` reads: `failed` ends
+it once the update was seen running or the connection lost (the hub object can still hold an earlier
+failure when the request returns), `idle` ends it once a restart was seen (`restarting`, or the
+connection lost and back) or the version changed. A same-version repair shows no `restarting` (the
+firmware reports it only for a newer target), and an `update.sh` from an older release shows a short
+`idle` before `failed`, so `idle` alone is not the end. Without a change for 30 s (a retry that failed
+the same way pushes nothing), the state as it is counts. The read-only `update_status` action is not
+used: it is admin only, while the pushed fields reach every role.
+
 `parallel_updates`: 0 on sensor, binary_sensor and event; 1 on remote, select, button and
 infrared, because the Hub serialises commands and a 409 would otherwise surface as an error.
 

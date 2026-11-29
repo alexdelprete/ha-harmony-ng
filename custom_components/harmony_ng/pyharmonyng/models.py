@@ -87,6 +87,11 @@ def _opt_str(data: JsonDict, *keys: str) -> str | None:
     return None
 
 
+def _opt_version(data: JsonDict, key: str) -> str | None:
+    value = _opt_str(data, key)
+    return value.lstrip("vV") if value else None
+
+
 def _int(data: JsonDict, *keys: str, default: int = 0) -> int:
     for key in keys:
         value = data.get(key)
@@ -158,6 +163,25 @@ class MqttInfo:
         )
 
 
+class UpdateState(StrEnum):
+    """State of the last firmware update since the Hub started."""
+
+    IDLE = "idle"
+    RUNNING = "running"
+    RESTARTING = "restarting"
+    FAILED = "failed"
+
+
+def _update_state(data: JsonDict) -> UpdateState | None:
+    """Return the update state, from `updating` where only that is sent; None if neither."""
+    try:
+        return UpdateState(_str(data, "update_state"))
+    except ValueError:
+        if "updating" not in data:
+            return None
+        return UpdateState.RUNNING if _bool(data, "updating") else UpdateState.IDLE
+
+
 @dataclass(frozen=True, slots=True)
 class HubStatus:
     """Identity, version and capabilities of the Hub."""
@@ -179,6 +203,10 @@ class HubStatus:
     ir_capture_error: str | None = None
     ha_discovery: bool | None = None
     """Whether the Hub publishes Home Assistant MQTT discovery; None while unknown."""
+    update_state: UpdateState | None = None
+    """The firmware update's state, pushed with capability `update_state`; else None."""
+    update_target: str | None = None
+    update_error: str | None = None
 
     @classmethod
     def from_json(cls, data: JsonDict) -> Self:
@@ -216,6 +244,10 @@ class HubStatus:
             ir_capture_error=_opt_str(data, "ir_capture_error"),
             # Only the retained MQTT hub object carries it (firmware A4 onwards)
             ha_discovery=_opt_bool(data, "ha_discovery"),
+            # From firmware with capability update_state (GET /api/status has it before)
+            update_state=_update_state(data) if "update_state" in data else None,
+            update_target=_opt_version(data, "update_target"),
+            update_error=_opt_str(data, "update_error"),
         )
 
     def has(self, capability: str) -> bool:
@@ -626,15 +658,6 @@ class HelpResult:
         )
 
 
-class UpdateState(StrEnum):
-    """State of the last firmware update since the Hub started."""
-
-    IDLE = "idle"
-    RUNNING = "running"
-    RESTARTING = "restarting"
-    FAILED = "failed"
-
-
 @dataclass(frozen=True, slots=True)
 class UpdateStatus:
     """Firmware versions and update state as the Hub's update endpoints report them.
@@ -672,11 +695,7 @@ class UpdateStatus:
         """
         latest = _opt_str(data, "remote_version", "latest_version")
         next_major = _opt_str(data, "next_major_version")
-        target = _opt_str(data, "update_target")
-        try:
-            state = UpdateState(_str(data, "update_state"))
-        except ValueError:
-            state = UpdateState.RUNNING if _bool(data, "updating") else UpdateState.IDLE
+        state = _update_state(data) or UpdateState.IDLE
         return cls(
             current_version=_str(data, "current_version", "version").lstrip("vV"),
             latest_version=latest.lstrip("vV") if latest else None,
@@ -688,7 +707,7 @@ class UpdateStatus:
             channel=_opt_str(data, "channel"),
             state=state,
             step=_opt_str(data, "update_step"),
-            target=target.lstrip("vV") if target else None,
+            target=_opt_version(data, "update_target"),
             error=_opt_str(data, "update_error"),
             kernel_incomplete=_bool(data, "kernel_incomplete"),
         )

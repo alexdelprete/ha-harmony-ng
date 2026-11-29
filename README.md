@@ -184,9 +184,10 @@ A name you set in Home Assistant stays in front.
 - The MQTT transport needs MQTT enabled on the Hub, firmware with the MQTT rewrite, and the
   Home Assistant MQTT integration. Over MQTT, the firmware update check and Help need firmware
   whose command channel has those actions; on older firmware the update entity stays unknown.
-  Over MQTT the Hub has no way to report a running update without a new release check, so an
-  install is followed until the Hub restarts, and a failed install is reported after up to ten
-  minutes.
+  Firmware that pushes its update state (the `update_state` capability, from harmony-ng v4)
+  reports an install's progress and result at once on both transports. On older firmware over
+  MQTT the Hub cannot report a running update without a new release check, so an install is
+  followed until the Hub restarts, and a failed install is reported after up to ten minutes.
 - A remote's product name (Harmony Ultimate, Elite, 950 and so on) needs firmware that reports
   it. Until then a touchscreen remote is shown as "Harmony remote" without a model.
 
