@@ -35,6 +35,12 @@ no longer speak the Logitech protocol.
   during an activity change.
 - Activity select and one button per activity, activity state, firmware and last-boot sensors,
   a busy indicator.
+- A firmware update entity that follows the Hub's own release check: it offers what the Hub
+  offers (also installing the same version again to finish an update whose kernel write
+  failed), shows the install's progress until the Hub has restarted, and reports why an update
+  failed. A release that installs only with the release bundle, such as the next major version,
+  is shown with its release page and without Install. A repair issue appears while an update
+  has left the Hub without a bootable kernel.
 - Each configured device is a child device of the Hub with its own `remote` entity and one button
   per command it knows. The command buttons are disabled by default; enable the ones you use.
 - Per remote: battery, voltage, charging and configuration-sync sensors, wake and sleep buttons,
@@ -178,6 +184,10 @@ A name you set in Home Assistant stays in front.
 - The MQTT transport needs MQTT enabled on the Hub, firmware with the MQTT rewrite, and the
   Home Assistant MQTT integration. Over MQTT, the firmware update check and Help need firmware
   whose command channel has those actions; on older firmware the update entity stays unknown.
+  Firmware that pushes its update state (the `update_state` capability, from harmony-ng v4)
+  reports an install's progress and result at once on both transports. On older firmware over
+  MQTT the Hub cannot report a running update without a new release check, so an install is
+  followed until the Hub restarts, and a failed install is reported after up to ten minutes.
 - A remote's product name (Harmony Ultimate, Elite, 950 and so on) needs firmware that reports
   it. Until then a touchscreen remote is shown as "Harmony remote" without a model.
 

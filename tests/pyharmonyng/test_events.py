@@ -99,6 +99,7 @@ def test_event_types_listed() -> None:
         "ir_received",
         "ir_capture",
         "mqtt_status",
+        "update_state",
     } == EVENT_TYPES
 
 

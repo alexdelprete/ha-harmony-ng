@@ -17,10 +17,13 @@ from .models import (
     JsonDict,
     RemoteButton,
     RfStatus,
+    UpdateState,
     _int,
     _list,
     _opt_bool,
     _opt_str,
+    _opt_version,
+    _update_state,
 )
 
 
@@ -96,6 +99,17 @@ class IrCaptureEvent(HubEvent):
 
 
 @dataclass(frozen=True, slots=True)
+class UpdateStateEvent(HubEvent):
+    """A firmware update changed state (capability `update_state`)."""
+
+    state: UpdateState
+    target: str | None
+    """The version being installed, only while `restarting`."""
+    error: str | None
+    """The update's first error line, only when `failed`."""
+
+
+@dataclass(frozen=True, slots=True)
 class MqttStatusEvent(HubEvent):
     """The Hub's MQTT client connected, dropped, or its settings were saved."""
 
@@ -112,6 +126,7 @@ EVENT_BUTTON: Final = "button"
 EVENT_IR_RECEIVED: Final = "ir_received"
 EVENT_IR_CAPTURE: Final = "ir_capture"
 EVENT_MQTT_STATUS: Final = "mqtt_status"
+EVENT_UPDATE_STATE: Final = "update_state"
 
 
 def _activity_state(header: HubEvent, data: JsonDict) -> HubEvent:
@@ -167,6 +182,17 @@ def _mqtt_status(header: HubEvent, data: JsonDict) -> HubEvent:
     )
 
 
+def _update_state_event(header: HubEvent, data: JsonDict) -> HubEvent:
+    return UpdateStateEvent(
+        header.type,
+        header.seq,
+        header.ts,
+        state=_update_state(data) or UpdateState.IDLE,
+        target=_opt_version(data, "update_target"),
+        error=_opt_str(data, "update_error"),
+    )
+
+
 _PARSERS: Final[Mapping[str, Callable[[HubEvent, JsonDict], HubEvent]]] = {
     EVENT_ACTIVITY_STATE: _activity_state,
     EVENT_ACTIVITY_PROGRESS: _activity_progress,
@@ -177,6 +203,7 @@ _PARSERS: Final[Mapping[str, Callable[[HubEvent, JsonDict], HubEvent]]] = {
     EVENT_IR_RECEIVED: _ir_received,
     EVENT_IR_CAPTURE: _ir_capture,
     EVENT_MQTT_STATUS: _mqtt_status,
+    EVENT_UPDATE_STATE: _update_state_event,
 }
 
 EVENT_TYPES: Final = frozenset(_PARSERS)

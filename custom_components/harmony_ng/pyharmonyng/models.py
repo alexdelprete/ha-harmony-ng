@@ -87,6 +87,11 @@ def _opt_str(data: JsonDict, *keys: str) -> str | None:
     return None
 
 
+def _opt_version(data: JsonDict, key: str) -> str | None:
+    value = _opt_str(data, key)
+    return value.lstrip("vV") if value else None
+
+
 def _int(data: JsonDict, *keys: str, default: int = 0) -> int:
     for key in keys:
         value = data.get(key)
@@ -158,6 +163,25 @@ class MqttInfo:
         )
 
 
+class UpdateState(StrEnum):
+    """State of the last firmware update since the Hub started."""
+
+    IDLE = "idle"
+    RUNNING = "running"
+    RESTARTING = "restarting"
+    FAILED = "failed"
+
+
+def _update_state(data: JsonDict) -> UpdateState | None:
+    """Return the update state, from `updating` where only that is sent; None if neither."""
+    try:
+        return UpdateState(_str(data, "update_state"))
+    except ValueError:
+        if "updating" not in data:
+            return None
+        return UpdateState.RUNNING if _bool(data, "updating") else UpdateState.IDLE
+
+
 @dataclass(frozen=True, slots=True)
 class HubStatus:
     """Identity, version and capabilities of the Hub."""
@@ -179,6 +203,10 @@ class HubStatus:
     ir_capture_error: str | None = None
     ha_discovery: bool | None = None
     """Whether the Hub publishes Home Assistant MQTT discovery; None while unknown."""
+    update_state: UpdateState | None = None
+    """The firmware update's state, pushed with capability `update_state`; else None."""
+    update_target: str | None = None
+    update_error: str | None = None
 
     @classmethod
     def from_json(cls, data: JsonDict) -> Self:
@@ -216,6 +244,10 @@ class HubStatus:
             ir_capture_error=_opt_str(data, "ir_capture_error"),
             # Only the retained MQTT hub object carries it (firmware A4 onwards)
             ha_discovery=_opt_bool(data, "ha_discovery"),
+            # From firmware with capability update_state (GET /api/status has it before)
+            update_state=_update_state(data) if "update_state" in data else None,
+            update_target=_opt_version(data, "update_target"),
+            update_error=_opt_str(data, "update_error"),
         )
 
     def has(self, capability: str) -> bool:
@@ -628,22 +660,56 @@ class HelpResult:
 
 @dataclass(frozen=True, slots=True)
 class UpdateStatus:
-    """Firmware versions as the Hub's update endpoints report them."""
+    """Firmware versions and update state as the Hub's update endpoints report them.
+
+    `update_available` is the Hub's own answer, also for installing the same version
+    again (a repair) or a lower one; nobody else compares versions. A release with
+    `ota_installable` false is shown but installs with the release bundle only.
+    """
 
     current_version: str
     latest_version: str | None
     update_available: bool
     message: str
+    ota_installable: bool = True
+    release_url: str | None = None
+    next_major_version: str | None = None
+    channel: str | None = None
+    state: UpdateState = UpdateState.IDLE
+    step: str | None = None
+    target: str | None = None
+    error: str | None = None
+    kernel_incomplete: bool = False
+
+    @property
+    def updating(self) -> bool:
+        """Return whether an update runs or the Hub services restart after it."""
+        return self.state in (UpdateState.RUNNING, UpdateState.RESTARTING)
 
     @classmethod
     def from_json(cls, data: JsonDict) -> Self:
-        """Build from `GET /api/update-status` or the reply of `/api/update-check`."""
+        """Build from `GET /api/update-status` or the reply of `/api/update-check`.
+
+        Firmware before 3.1 has no `ota_installable` (every release installs) and
+        no `update_state` (only `updating`).
+        """
         latest = _opt_str(data, "remote_version", "latest_version")
+        next_major = _opt_str(data, "next_major_version")
+        state = _update_state(data) or UpdateState.IDLE
         return cls(
             current_version=_str(data, "current_version", "version").lstrip("vV"),
             latest_version=latest.lstrip("vV") if latest else None,
             update_available=_bool(data, "update_available", "has_update"),
             message=_str(data, "message"),
+            ota_installable=_bool(data, "ota_installable", default=True),
+            release_url=_opt_str(data, "release_url"),
+            next_major_version=next_major.lstrip("vV") if next_major else None,
+            channel=_opt_str(data, "channel"),
+            state=state,
+            step=_opt_str(data, "update_step"),
+            target=_opt_version(data, "update_target"),
+            error=_opt_str(data, "update_error"),
+            kernel_incomplete=_bool(data, "kernel_incomplete"),
         )
 
 

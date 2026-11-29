@@ -34,6 +34,16 @@ def only_update() -> None:
         yield
 
 
+@pytest.fixture(autouse=True)
+def fast_install() -> None:
+    """Follow an install without the real waits."""
+    with (
+        patch("custom_components.harmony_ng.update.POLL_INTERVAL", 0),
+        patch("custom_components.harmony_ng.update.SETTLE_TIME", 0),
+    ):
+        yield
+
+
 async def test_entity(
     hass: HomeAssistant,
     init_integration: MockConfigEntry,
@@ -66,12 +76,12 @@ async def test_versions_and_install(
     await hass.services.async_call(
         UPDATE_DOMAIN, SERVICE_INSTALL, {ATTR_ENTITY_ID: ENTITY}, blocking=True
     )
-    assert fake_transport.commands()[-1] == ("update_apply", ())
+    assert ("update_apply", ()) in fake_transport.commands()
     assert hass.states.get(ENTITY).attributes["in_progress"] is False
 
     updated = load_json("snapshot")
     updated["hub"]["version"] = "2.3.0"
-    fake_transport.update_status = UpdateStatus("2.3.0", "2.3.0", False, "Up to date")
+    fake_transport.release_status = UpdateStatus("2.3.0", "2.3.0", False, "Up to date")
     fake_transport.drop()
     fake_transport.restore(Snapshot.from_json(updated))
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -79,15 +89,16 @@ async def test_versions_and_install(
     assert state.state == "off"
     assert state.attributes["installed_version"] == "2.3.0"
     assert state.attributes["latest_version"] == "2.3.0"
-    # Three checks: on add, after the install (Home Assistant refreshes a polled
-    # entity after a service call) and after the Hub came back with a new version.
-    assert [c[0] for c in fake_transport.calls].count("update_check") == 3
+    # Four checks: on add, at the end of the install, after the install (Home
+    # Assistant refreshes a polled entity after a service call) and after the Hub
+    # came back with a new version.
+    assert [c[0] for c in fake_transport.calls].count("update_check") == 4
 
 
 async def test_up_to_date_and_errors(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry, fake_transport: FakeTransport
 ) -> None:
-    fake_transport.update_status = UpdateStatus("2.2.0", None, False, "Up to date")
+    fake_transport.release_status = UpdateStatus("2.2.0", None, False, "Up to date")
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -95,7 +106,7 @@ async def test_up_to_date_and_errors(
     assert state.state == "off"
     assert state.attributes["latest_version"] == "2.2.0"
 
-    fake_transport.update_status = UpdateStatus("2.2.0", None, True, "Something newer")
+    fake_transport.release_status = UpdateStatus("2.2.0", None, True, "Something newer")
     fake_transport.errors["update_check"] = HarmonyNgConnectionError("down")
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(hours=25))
     await hass.async_block_till_done()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 
 import aiohttp
 
@@ -200,15 +201,19 @@ class ApiTransport:
         await self._client.activity_help_answer(device_id, on=on)
 
     async def update_check(self) -> UpdateStatus:
-        """Trigger the Hub's release check, then read the versions it knows."""
+        """Trigger the Hub's release check, then read the versions and state it knows."""
         check = await self._client.update_check()
         status = await self._client.get_update_status()
-        return UpdateStatus(
+        return replace(
+            status,
             current_version=status.current_version or check.current_version,
-            latest_version=status.latest_version,
             update_available=status.update_available or check.update_available,
             message=check.message or status.message,
         )
+
+    async def update_status(self) -> UpdateStatus:
+        """Read the update state over REST, whether or not the socket is up."""
+        return await self._client.get_update_status()
 
     async def update_apply(self) -> None:
         """Install the available release over REST."""

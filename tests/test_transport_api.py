@@ -162,6 +162,17 @@ async def test_update_and_capture(client: MagicMock, listener: MagicMock) -> Non
     await transport.connect()
     status = await transport.update_check()
     assert status == UpdateStatus("2.2.0", "2.3.0", True, "newer")
+    # The check keeps every field of the status read after it
+    client.get_update_status = AsyncMock(
+        return_value=UpdateStatus(
+            "2.2.0", "3.0.0", False, "", ota_installable=False, next_major_version="4.0.0"
+        )
+    )
+    status = await transport.update_check()
+    assert status.ota_installable is False
+    assert status.next_major_version == "4.0.0"
+    assert status.update_available is True
+    assert await transport.update_status() == client.get_update_status.return_value
     await transport.update_apply()
     client.update_apply.assert_awaited_once()
     await transport.ir_capture(True)

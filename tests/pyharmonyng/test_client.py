@@ -223,6 +223,28 @@ async def test_update_and_capture(client: HarmonyNgClient, hub: FakeHub) -> None
     ]
 
 
+async def test_update_apply_refused(client: HarmonyNgClient, hub: FakeHub) -> None:
+    """The Hub's reason for a 409 comes with the error."""
+    hub.responses["/api/update-apply"] = (
+        409,
+        {"ok": False, "status": "busy", "error": "A software update is already running"},
+    )
+    with pytest.raises(HarmonyNgBusyError, match="already running") as info:
+        await client.update_apply()
+    assert info.value.status == "busy"
+    hub.responses["/api/update-apply"] = (
+        409,
+        {"ok": False, "status": "activity_switch", "error": "An activity switch is running"},
+    )
+    with pytest.raises(HarmonyNgBusyError) as info:
+        await client.update_apply()
+    assert info.value.status == "activity_switch"
+    hub.responses["/api/update-apply"] = (409, {"ok": False, "error": "busy"})
+    with pytest.raises(HarmonyNgBusyError) as info:
+        await client.update_apply()
+    assert info.value.status is None
+
+
 async def test_update_check_outlives_the_request_timeout(
     hub: FakeHub, session: aiohttp.ClientSession
 ) -> None:

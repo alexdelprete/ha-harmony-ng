@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Firmware update progress: the update entity shows the install as in progress from the request
+  until the Hub has installed the update and restarted its services, with the Hub's current step,
+  and reports why an update failed. A second click, or an update started from the Hub's web UI,
+  is followed instead of failing; an update refused during an activity switch says so.
+- A repair issue while a firmware update has left the Hub without a bootable kernel, asking to
+  run the update again without restarting the Hub.
+- On firmware that pushes its update state (harmony-ng v4 and later), the install's progress and
+  its result arrive at once on the WebSocket and on MQTT, without polling; a failed install over
+  MQTT is reported when it fails instead of after ten minutes.
+
+### Changed
+
+- The update entity follows the Hub's own answer about an update (firmware 3.1 and later): it
+  offers installing the same version again to finish an update whose kernel write failed, and a
+  lower version when the Hub offers one. A release that installs only with the release bundle,
+  such as the next major version, is shown with its release page and without Install, instead of
+  an Install that would fail.
+
 ## [0.1.11] - 2026-11-10
 
 ### Fixed

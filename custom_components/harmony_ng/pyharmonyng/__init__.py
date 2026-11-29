@@ -16,6 +16,7 @@ from .capabilities import (
     CAP_MQTT_V2,
     CAP_RF_WAKE,
     CAP_SNAPSHOT,
+    CAP_UPDATE_STATE,
     CAP_WS_AUTH,
     CAP_WS_KEEPALIVE,
     MIN_API_VERSION,
@@ -33,6 +34,7 @@ from .events import (
     IrReceivedEvent,
     MqttStatusEvent,
     RfStatusEvent,
+    UpdateStateEvent,
     parse,
 )
 from .exceptions import (
@@ -70,6 +72,7 @@ from .models import (
     RfSlot,
     RfStatus,
     Snapshot,
+    UpdateState,
     UpdateStatus,
 )
 
@@ -85,6 +88,7 @@ __all__ = [
     "CAP_MQTT_V2",
     "CAP_RF_WAKE",
     "CAP_SNAPSHOT",
+    "CAP_UPDATE_STATE",
     "CAP_WS_AUTH",
     "CAP_WS_KEEPALIVE",
     "DEFAULT_PORT",
@@ -135,6 +139,8 @@ __all__ = [
     "RfStatus",
     "RfStatusEvent",
     "Snapshot",
+    "UpdateState",
+    "UpdateStateEvent",
     "UpdateStatus",
     "parse",
 ]

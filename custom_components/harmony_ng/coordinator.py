@@ -54,6 +54,7 @@ from .pyharmonyng import (
     RfStatus,
     RfStatusEvent,
     Snapshot,
+    UpdateStateEvent,
 )
 from .repairs import async_refresh_discovery_issue
 from .transport import HarmonyNgTransport
@@ -500,6 +501,14 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
             return replace(state, last_button=event.button, received_at=now)
         if isinstance(event, MqttStatusEvent) and event.ha_discovery is not None:
             hub = replace(state.hub, ha_discovery=event.ha_discovery)
+            return replace(state, hub=hub, received_at=now)
+        if isinstance(event, UpdateStateEvent):
+            hub = replace(
+                state.hub,
+                update_state=event.state,
+                update_target=event.target,
+                update_error=event.error,
+            )
             return replace(state, hub=hub, received_at=now)
         if isinstance(event, IrCaptureEvent):
             # A new hub object: the receiver sees the change like a new status
