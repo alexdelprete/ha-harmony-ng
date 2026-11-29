@@ -27,6 +27,7 @@ from homeassistant.const import ATTR_ENTITY_ID, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.setup import async_setup_component
 
 from .conftest import FakeTransport
 from .pyharmonyng.conftest import load_json
@@ -239,14 +240,68 @@ async def test_update_during_an_activity_switch(
     assert ("update_status", ()) not in fake_transport.calls
 
 
-async def test_update_running_elsewhere_shows_progress(
+async def test_update_running_elsewhere_is_followed(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry, fake_transport: FakeTransport
 ) -> None:
-    """The check finds an update the web UI started: in progress, Install held back."""
-    attributes = await setup(hass, mock_config_entry, fake_transport, state=UpdateState.RUNNING)
-    assert attributes["in_progress"] is True
+    """A check finds an update the web UI started: in progress until it ends, then cleared."""
+    assert await async_setup_component(hass, "homeassistant", {})
+    await setup(hass, mock_config_entry, fake_transport)
+    fake_transport.release_status = replace(BASE, state=UpdateState.RUNNING)
+    fake_transport.progress = [replace(BASE, state=UpdateState.RUNNING)] * 3
+    await hass.services.async_call(
+        "homeassistant", "update_entity", {ATTR_ENTITY_ID: ENTITY}, blocking=True
+    )
+    assert hass.states.get(ENTITY).attributes["in_progress"] is True
+    # Install is held back while it runs
     with pytest.raises(HomeAssistantError):
         await install(hass)
+    assert ("update_apply", ()) not in fake_transport.commands()
+
+    done = replace(BASE, current_version="2.3.0", latest_version="2.3.0", update_available=False)
+    fake_transport.release_status = done
+    fake_transport.progress.append(done)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(ENTITY).attributes["in_progress"] is False
+
+
+async def test_second_click_during_an_install_is_refused(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, fake_transport: FakeTransport
+) -> None:
+    """Refused at once as in progress, not queued to start the update again."""
+    await setup(hass, mock_config_entry, fake_transport)
+    fake_transport.reads_update_status = False
+    first = hass.async_create_background_task(install(hass), "first install")
+    for _ in range(10):
+        await asyncio.sleep(0)
+    assert hass.states.get(ENTITY).attributes["in_progress"] is True
+    async with asyncio.timeout(1):
+        with pytest.raises(HomeAssistantError):
+            await install(hass)
+    assert [c for c in fake_transport.commands() if c[0] == "update_apply"] == [
+        ("update_apply", ())
+    ]
+    fake_transport.drop()
+    fake_transport.restore()
+    await first
+
+
+async def test_terminal_state_before_the_update_started_does_not_end_it(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, fake_transport: FakeTransport
+) -> None:
+    """A failed state left from an earlier run is not the end of this one."""
+    await setup(hass, mock_config_entry, fake_transport)
+    fake_transport.progress = [
+        replace(BASE, state=UpdateState.FAILED, error="[-] an earlier run"),
+        replace(BASE, state=UpdateState.RUNNING),
+        replace(BASE, current_version="2.3.0", latest_version="2.3.0", update_available=False),
+    ]
+    fake_transport.release_status = replace(
+        BASE, current_version="2.3.0", latest_version="2.3.0", update_available=False
+    )
+    with patch("custom_components.harmony_ng.update.SETTLE_TIME", 60):
+        await install(hass)
+    assert [c[0] for c in fake_transport.calls].count("update_status") == 3
+    assert fake_transport.progress == []
 
 
 async def test_install_without_a_status_read_waits_for_the_restart(

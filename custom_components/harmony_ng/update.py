@@ -35,7 +35,9 @@ SCAN_INTERVAL = timedelta(hours=UPDATE_CHECK_INTERVAL_HOURS)
 # A failed check (often right after the Hub boots, before it reaches the internet) is
 # retried after this, instead of waiting for the next daily check
 RETRY_AFTER = timedelta(minutes=15)
-PARALLEL_UPDATES = 1
+# An install is followed for minutes; with a semaphore a second click would wait for
+# it and then start the update again, instead of being refused as in progress
+PARALLEL_UPDATES = 0
 
 # An install runs 30 to 60 s, then the Hub services restart; the Hub ends a restart
 # that never finishes after 10 minutes
@@ -227,6 +229,12 @@ class HarmonyNgFirmwareUpdate(HarmonyNgEntity, UpdateEntity):
         self._failing = False
         self._cancel_retry()
         self._set_status(status)
+        if status.updating:
+            # Started elsewhere (the web UI, another client): follow it, so the
+            # progress ends with the update and not with the next daily check
+            self.coordinator.config_entry.async_create_background_task(
+                self.hass, self._async_follow_running(), "harmony_ng update follow"
+            )
 
     def _set_status(self, status: UpdateStatus) -> None:
         self._status = status
@@ -283,15 +291,7 @@ class HarmonyNgFirmwareUpdate(HarmonyNgEntity, UpdateEntity):
             _LOGGER.debug("An update runs on the Hub already; following it")
         except HarmonyNgError as err:
             raise hub_error(err) from err
-        self._installing = True
-        self._hub_back.clear()
-        self.async_write_ha_state()
-        try:
-            await self._async_follow_update()
-        finally:
-            self._installing = False
-        # Fresh versions, and the result where the state could not be followed
-        await self.async_update()
+        await self._async_follow_to_the_end()
         status = self._status
         if status is not None and status.state is UpdateState.FAILED:
             raise HomeAssistantError(
@@ -299,6 +299,23 @@ class HarmonyNgFirmwareUpdate(HarmonyNgEntity, UpdateEntity):
                 translation_key="update_failed",
                 translation_placeholders={"error": status.error or status.message},
             )
+
+    async def _async_follow_to_the_end(self) -> None:
+        """Follow the running update, then check: fresh versions and the result."""
+        self._installing = True
+        self._hub_back.clear()
+        self.async_write_ha_state()
+        try:
+            await self._async_follow_update()
+        finally:
+            self._installing = False
+        await self.async_update()
+
+    async def _async_follow_running(self) -> None:
+        if self._installing:
+            return
+        await self._async_follow_to_the_end()
+        self.async_write_ha_state()
 
     async def _async_follow_update(self) -> None:
         """Return once the Hub's update ended, or after the time an update may take."""

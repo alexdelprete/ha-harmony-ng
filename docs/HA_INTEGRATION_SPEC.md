@@ -474,8 +474,10 @@ one, so a repair's latest version reads `<version> (repair)`; `has_update` retur
 `update_available`. A release with `ota_installable` false is shown with its `release_url` and
 without the `INSTALL` feature; `next_major_version` is an attribute, with the release summary and
 the release page of that version while nothing else is offered. The entity declares `PROGRESS`:
-`in_progress` is true from the install request until the update ended, and while a release check
-reports `update_state` `running` or `restarting` (an update started elsewhere). `async_install`
+`in_progress` is true from the install request until the update ended; an update a release check
+finds `running` or `restarting` (started elsewhere) is followed the same way, so its progress ends
+with it. The platform has no `PARALLEL_UPDATES` semaphore: with one, a second install would wait
+for the first and then start the update again instead of being refused as in progress. `async_install`
 posts `update_apply` (a `409` with `status` `busy` means an update runs already and is followed; one
 with `status` `activity_switch` is the translated error `update_activity_switch`), then reads
 `update-status` every 3 s for up to 10 minutes, connection errors during the restart included. It
