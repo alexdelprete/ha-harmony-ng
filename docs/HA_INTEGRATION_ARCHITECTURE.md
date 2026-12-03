@@ -2,9 +2,16 @@
 
 # Harmony NG Integration Architecture
 
-Design document for the Harmony NG custom integration. Last updated 2026-11-09.
+Design document for the Harmony NG custom integration. Last updated 2026-12-03.
 
 Written 2026-11-06. The section "As built" records where the implementation differs from the design.
+
+**Update 2026-12-03: the integration is WebSocket only.** Since release 0.1.13 the integration has one transport, the
+API (REST plus the WebSocket), as decided in [Harmony-NG discussion 351](https://github.com/iranl/harmony-ng/discussions/351).
+The design below made MQTT a second full layer of the integration; that part is superseded. The requirement and decision
+rows, the diagram's caption, Transport comparison, Integration design and the quality scale plan say so where they name
+it. The Hub's own MQTT layer stays as designed, for everyone who uses the Hub without this integration.
+See "WebSocket only (0.1.13)" under As built.
 
 The Hub's native API, REST plus one WebSocket, is the primary layer. MQTT through Home Assistant's MQTT integration is
 the second full layer. The Logitech protocol on port 8088 is a firmware-only option for the core Harmony integration.
@@ -23,8 +30,8 @@ space.
 | --- | --- |
 | Push model, no polling | Every state change reaches Home Assistant as an event. REST is used only at startup and for commands |
 | Very efficient | One socket per Hub, small JSON frames, nothing persisted to flash at runtime |
-| User chooses the layer | The config flow offers API or MQTT. Both expose the same entities and services |
-| Entities independent of the layer | Unique ids, entity ids and names derive from the Hub id and the entity key only. The user can switch API to MQTT or back and keep every entity, its history and its automations |
+| User chooses the layer | The config flow offers API or MQTT. Both expose the same entities and services. Superseded 2026-12-03: API only |
+| Entities independent of the layer | Unique ids, entity ids and names derive from the Hub id and the entity key only. The user can switch API to MQTT or back and keep every entity, its history and its automations. Since 0.1.13 this is what lets an MQTT entry move to the API with the same entities |
 | Legacy protocol in firmware only | A Hub setting enables the Logitech WebSocket protocol so the core integration works, with its limits |
 | Full functionality on each full layer | One firmware event model fans out to every transport, so no layer lags another |
 | Platinum quality | All 54 quality scale rules addressed; typed PyPI client with injected session for the API layer |
@@ -74,13 +81,14 @@ flowchart TB
 
 Every state change is emitted once into hub_events and delivered by whichever sinks are enabled. The integration binds
 one transport per config entry and the same coordinator and entities sit behind both. The legacy port serves the core
-integration and other Harmony clients with the stock protocol's narrower data.
+integration and other Harmony clients with the stock protocol's narrower data. Since 0.1.13 the integration has only the
+API transport; the MQTT transport in the diagram is the original design, and the Hub's MQTT client stays as drawn.
 
 ## Transport comparison
 
 For a single Home Assistant instance the Hub cannot tell the two full layers apart. The API wins on responsiveness, acks
 and having no third system in the path. MQTT wins when several consumers share the events. The legacy protocol is thin
-by design.
+by design. Since 0.1.13 the integration uses only the API column; the Hub keeps MQTT for those other consumers.
 
 <!-- pyml disable md013 -->
 
@@ -246,6 +254,7 @@ switch, which exercises every transient allocation at once.
 ## Integration design
 
 One entity model, two interchangeable backends. Entities, services and devices never know which transport is active.
+Since 0.1.13 only the API backend exists (see As built); the paragraphs below keep the original design.
 
 **Transport abstraction.** A HarmonyNgTransport protocol class with async connect, disconnect, fetch_snapshot,
 start_activity, power_off, cancel, send_command with press, hold and release, bt_key, ir_raw, rf_wake, sync, and an
@@ -273,7 +282,9 @@ every unique id and therefore every entity id, friendly name, history, area, lab
 because none of them ever contained the transport, host, port or base topic. No migration step exists by design: a
 transport change behaves exactly like a host change. The one real migration is for users of the Hub's old MQTT discovery
 entities, which live under the mqtt domain: the MQTT rewrite stops publishing them, and the integration offers a repair
-that removes the orphaned mqtt entities and lists their replacements so automations can be repointed.
+that removes the orphaned mqtt entities and lists their replacements so automations can be repointed. Since 0.1.13 there
+is nothing to switch to; the same property lets the one-time migration of 0.1.13 move MQTT entries to the API without
+losing anything.
 
 **Discovery.** mDNS only, service _harmony-ng._tcp, TXT keys id, ver, api, auth, mqtt, topic, legacy, name. The flow
 updates the stored host when a known id appears on a new address. No MQTT-triggered discovery.
@@ -349,9 +360,9 @@ Services beyond the remote entity's own: harmony_ng.ir_send (device and command 
 harmony_ng.bt_key (key, action press, hold, release, target), harmony_ng.activity_help and harmony_ng.activity_cancel.
 All target the Hub device and raise translated errors.
 
-Diagnostics redact the host, token and Bluetooth addresses and include the last snapshot, the transport in use, the Hub
-version and the configured mDNS record. Repair issues cover: firmware too old for the event bus, legacy mode enabled on
-the Hub while our integration is configured, and the Hub's MQTT discovery entities still present.
+Diagnostics redact the host, token and Bluetooth addresses and include the last snapshot, the transport in use (dropped
+in 0.1.13), the Hub version and the configured mDNS record. Repair issues cover: firmware too old for the event bus,
+legacy mode enabled on the Hub while our integration is configured, and the Hub's MQTT discovery entities still present.
 
 ## Quality scale plan
 
@@ -366,7 +377,7 @@ and the manifest key documents the claim. Only four rules are exempt, each with 
 | Bronze, 20 | action-setup, appropriate-polling, brands, common-modules, config-flow, config-flow-test-coverage, dependency-transparency, docs-actions, docs-conditions, docs-high-level-description, docs-installation-instructions, docs-removal-instructions, docs-triggers, entity-event-setup, entity-unique-id, has-entity-name, runtime-data, test-before-configure, test-before-setup, unique-config-entry | All done. appropriate-polling is satisfied by having no polling. brands via the custom brand folder. docs rules written against the README and docs folder |
 | Silver, 10 | action-exceptions, config-entry-unloading, docs-configuration-parameters, docs-installation-parameters, entity-unavailable, integration-owner, log-when-unavailable, parallel-updates, reauthentication-flow, test-coverage | All done. reauthentication-flow is required because auth is optional, not absent: an invalidated PAT triggers reauth. parallel-updates 0 on read-only platforms, 1 on remote, select, button |
 | Gold, 21 | devices, diagnostics, discovery, discovery-update-info, docs-data-update, docs-examples, docs-known-limitations, docs-supported-devices, docs-supported-functions, docs-troubleshooting, docs-use-cases, dynamic-devices, entity-category, entity-device-class, entity-disabled-by-default, entity-translations, exception-translations, icon-translations, reconfiguration-flow, repair-issues, stale-devices | All done; mDNS shipped with firmware milestone 2. dynamic-devices and stale-devices are required, not exempt, because remote slots and Bluetooth hosts come and go: listener-based adds and async_remove_config_entry_device |
-| Platinum, 3 | async-dependency, inject-websession, strict-typing | async-dependency and strict-typing done via the typed asyncio library with py.typed. inject-websession done for the API transport. For an entry on the MQTT transport the rule is exempt: no HTTP session exists, which is the exception the rule page names |
+| Platinum, 3 | async-dependency, inject-websession, strict-typing | async-dependency and strict-typing done via the typed asyncio library with py.typed. inject-websession done for the API transport. For an entry on the MQTT transport the rule is exempt: no HTTP session exists, which is the exception the rule page names. The exemption went with the MQTT transport in 0.1.13 |
 
 <!-- pyml enable md013 -->
 
@@ -375,7 +386,7 @@ and the manifest key documents the claim. Only four rules are exempt, each with 
 | Rule | Status | Justification |
 | --- | --- | --- |
 | discovery, discovery-update-info | todo until mDNS lands, then done | The Hub does not announce itself today; firmware milestone 1 adds the record |
-| inject-websession | done for API, exempt for MQTT | The MQTT transport makes no HTTP requests |
+| inject-websession | done for API, exempt for MQTT | The MQTT transport makes no HTTP requests. Since 0.1.13 only the API transport exists |
 | infrared platform entity | first release | Not a scale rule, listed for completeness. The platform hands the emitter raw timings and a carrier, so no Pronto mapping is involved; the firmware raw send path exists and only needs an endpoint |
 | update entity | deferred | update-apply needs validation on hardware before Home Assistant can trigger it |
 
@@ -448,12 +459,12 @@ it can be tested end to end. The scaffolding update is independent and lands fir
 | Decision | Taken |
 | --- | --- |
 | Primary layer | API, default in the config flow |
-| Second full layer | MQTT through Home Assistant's MQTT integration: the Hub publishes to the broker, the integration subscribes |
+| Second full layer | MQTT through Home Assistant's MQTT integration: the Hub publishes to the broker, the integration subscribes. Superseded 2026-12-03: the integration is WebSocket only; the Hub's MQTT layer stays for other consumers |
 | Legacy protocol | Firmware-only setting, off by default, in milestone 1; the core integration is the client |
 | Hub MQTT discovery entities | Removed in the MQTT rewrite, with a release note. As built: kept at the upstream maintainer's request |
 | Discovery | mDNS only; the transport is chosen in the flow, never implied by how the Hub was found |
 | Firmware transports | Independent toggles; WebSocket always on for the web UI |
-| Integration transports | One per config entry |
+| Integration transports | One per config entry. Since 0.1.13 only the API transport |
 
 <!-- pyml enable md013 -->
 
@@ -501,6 +512,17 @@ activity while off.
 **Bluetooth.** After a `hub_btstack` restart every host that was connected comes back, the activity's host first
 (firmware PR #101). Since upstream 506794a power-off no longer disconnects the hosts and nothing reconnects while the
 activity is off, so the connectivity sensors can show hosts connected for a while after power-off.
+
+**WebSocket only (0.1.13).** The integration dropped its MQTT transport, as decided in Harmony-NG discussion 351: one
+path to build and test, the Home Assistant bridge of the firmware's roadmap 4.3 runs over the WebSocket and needs an
+admin token anyway, and the Hub sees at once when a WebSocket drops, where MQTT would need a heartbeat. The config flow
+has no transport step; reconfigure changes host, port and token. Config entry version 1.2 migrates every entry once:
+`transport` and `mqtt_base_topic` go, `host`, `port` and `token` stay, so an MQTT entry becomes an API entry on the host
+the flow probed when it was added. Because no identity ever contained the transport (see Changing transport), every
+entity, device and id stays. An entry without a host would load without connecting and raise a repair asking for
+Reconfigure. Discovery is unchanged (mDNS only). The repair for MQTT discovery entities left behind stays; it reads the
+discovery setting from the WebSocket snapshot and the `mqtt_status` event. The Hub keeps all its MQTT: retained state,
+the command channel, Home Assistant MQTT discovery and MQTT devices.
 
 ## Sources
 

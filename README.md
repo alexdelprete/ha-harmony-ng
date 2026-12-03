@@ -88,8 +88,6 @@ The Hub is found automatically on the local network. Otherwise add the integrati
 | Parameter | Where | Meaning |
 | --- | --- | --- |
 | Host, port | setup and reconfigure | The Hub's address and API port, 8089 by default |
-| Transport | setup and reconfigure | API, the default: direct to the Hub. MQTT: through your broker and the Home Assistant MQTT integration. Both give the same entities, and switching keeps them |
-| MQTT base topic | setup and reconfigure, MQTT only | The base topic configured on the Hub, `harmony/hub` by default |
 | Personal Access Token | setup, reauthenticate, reconfigure | Only when the Hub has authentication enabled; create one in the Hub's web UI under Users |
 | Default activity | options | Activity started by `remote.turn_on` without an activity: the previous one or a named one |
 | Delay between commands | options | Seconds between the commands of one `remote.send_command` call, 0.4 by default |
@@ -98,6 +96,16 @@ The Hub is found automatically on the local network. Otherwise add the integrati
 
 Changing the Hub's address keeps every entity: the Hub is identified by its unit id, never by
 its address.
+
+The integration talks to the Hub directly, over its REST API and its WebSocket. Releases up to
+0.1.12 could also go through MQTT; that transport was removed in 0.1.13, as decided in
+[Harmony-NG discussion 351](https://github.com/iranl/harmony-ng/discussions/351): one path to
+build and test, and the coming Home Assistant bridge needs the WebSocket anyway. An entry set up
+on MQTT moves to the API on the next start, with the same entities, using the Hub address stored
+when it was added (kept current by discovery). If that address no longer reaches the Hub, see
+Troubleshooting.
+The Hub's own MQTT, including Home Assistant MQTT discovery, is not affected and stays available
+for those who use the Hub without this integration.
 
 ## Actions
 
@@ -156,7 +164,7 @@ conditions:
 
 ## Data updates
 
-The Hub pushes events over its WebSocket, or over MQTT on that transport; nothing is polled.
+The Hub pushes events over its WebSocket; nothing is polled.
 Inventory and activities are read once at startup and again when the Hub reports a configuration
 change. If the connection drops, every entity becomes unavailable until the integration reconnects,
 which it does with increasing delays up to 30 seconds.
@@ -181,13 +189,9 @@ A name you set in Home Assistant stays in front.
   slot until the id arrives, and re-keyed automatically when it does.
 - Infrared emitters send raw timings only; Pronto codes go through the Hub's own device
   commands, not through the emitter entities.
-- The MQTT transport needs MQTT enabled on the Hub, firmware with the MQTT rewrite, and the
-  Home Assistant MQTT integration. Over MQTT, the firmware update check and Help need firmware
-  whose command channel has those actions; on older firmware the update entity stays unknown.
-  Firmware that pushes its update state (the `update_state` capability, from harmony-ng v4)
-  reports an install's progress and result at once on both transports. On older firmware over
-  MQTT the Hub cannot report a running update without a new release check, so an install is
-  followed until the Hub restarts, and a failed install is reported after up to ten minutes.
+- Firmware that pushes its update state (the `update_state` capability, from harmony-ng v4)
+  reports an install's progress and result at once. On older firmware the integration reads the
+  Hub's update state every few seconds while an install runs.
 - A remote's product name (Harmony Ultimate, Elite, 950 and so on) needs firmware that reports
   it. Until then a touchscreen remote is shown as "Harmony remote" without a model.
 
@@ -195,10 +199,15 @@ A name you set in Home Assistant stays in front.
 
 - **Cannot connect** during setup: check that the Hub answers at `http://<host>:8089` in a browser
   and that no firewall sits between Home Assistant and the Hub.
-- **Entities unavailable**: the connection to the Hub dropped (the WebSocket, or the broker on
-  the MQTT transport). The integration reconnects by
-  itself; a Hub restart takes about a minute. Diagnostics (three-dot menu of the entry) show the
-  last state and the transport's connection flag.
+- **Entities unavailable**: the WebSocket connection to the Hub dropped. The integration
+  reconnects by itself; a Hub restart takes about a minute. Diagnostics (three-dot menu of the
+  entry) show the last state and the connection flag.
+- **Repair issue asking for the Hub's address**: an entry set up on MQTT without a stored Hub
+  address. Open the entry, choose Reconfigure and enter the Hub's host and port; the entities keep
+  their ids. The Hub found again by discovery fills the address in too.
+- **An entry moved from MQTT keeps retrying**: the address stored when it was added no longer
+  reaches the Hub, or port 8089 is blocked between Home Assistant and the Hub. Open the entry,
+  choose Reconfigure and enter the Hub's current host and port.
 - **Repair issue about the Logitech protocol**: the Hub has the legacy protocol enabled, so the
   core Harmony integration can also see it and would create duplicate entities. Disable the
   setting on the Hub or remove the core integration's entry for this Hub.
