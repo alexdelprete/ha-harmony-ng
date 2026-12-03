@@ -93,7 +93,6 @@ class HarmonyNgFirmwareUpdate(HarmonyNgEntity, UpdateEntity):
         self._was_available = True
         self._retry_unsub: CALLBACK_TYPE | None = None
         self._installing = False
-        self._hub_back = asyncio.Event()
         # Following an install by push: a hub object changed, and what it showed so far
         self._hub_changed = asyncio.Event()
         self._seen_active = False
@@ -341,7 +340,6 @@ class HarmonyNgFirmwareUpdate(HarmonyNgEntity, UpdateEntity):
     async def _async_follow_to_the_end(self) -> None:
         """Follow the running update, then check: fresh versions and the result."""
         self._installing = True
-        self._hub_back.clear()
         self._seen_active = self._seen_restart = False
         self.async_write_ha_state()
         try:
@@ -391,11 +389,11 @@ class HarmonyNgFirmwareUpdate(HarmonyNgEntity, UpdateEntity):
         _LOGGER.warning("The Hub's update did not end within %s s", INSTALL_TIMEOUT)
 
     async def _async_follow_update(self) -> None:
-        """Return once the Hub's update ended, or after the time an update may take."""
+        """Read the update state over REST until the update ended, or the time it may take."""
         transport = self.coordinator.transport
         started = time.monotonic()
         seen_active = False
-        while (elapsed := time.monotonic() - started) < INSTALL_TIMEOUT:
+        while time.monotonic() - started < INSTALL_TIMEOUT:
             await asyncio.sleep(POLL_INTERVAL)
             try:
                 status = await transport.update_status()
@@ -403,13 +401,6 @@ class HarmonyNgFirmwareUpdate(HarmonyNgEntity, UpdateEntity):
                 # The Hub services restart: expected, keep asking
                 seen_active = True
                 continue
-            if status is None:
-                # No read of the state without a release check (MQTT): wait for the Hub
-                # to come back after its restart; the check that follows tells the result
-                with contextlib.suppress(TimeoutError):
-                    async with asyncio.timeout(INSTALL_TIMEOUT - elapsed):
-                        await self._hub_back.wait()
-                return
             self._set_status(status)
             self.async_write_ha_state()
             if status.updating:
@@ -431,8 +422,6 @@ class HarmonyNgFirmwareUpdate(HarmonyNgEntity, UpdateEntity):
                 self._seen_restart = True
             if updating or not available:
                 self._seen_active = True
-            if came_back:
-                self._hub_back.set()
             self._hub_changed.set()
             self._pushed_updating = updating
             super()._handle_coordinator_update()

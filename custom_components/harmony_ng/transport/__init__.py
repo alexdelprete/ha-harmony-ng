@@ -106,8 +106,8 @@ class HarmonyNgTransport(Protocol):
     async def update_check(self) -> UpdateStatus:
         """Ask the Hub for a release check and return the versions."""
 
-    async def update_status(self) -> UpdateStatus | None:
-        """Read the update state without a release check; None when the transport cannot."""
+    async def update_status(self) -> UpdateStatus:
+        """Read the update state without a release check."""
 
     async def update_apply(self) -> None:
         """Install the available release."""

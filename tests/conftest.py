@@ -54,7 +54,6 @@ class FakeTransport:
         self.errors: dict[str, Exception] = {}
         # What update_status returns while an update runs, one per call
         self.progress: list[UpdateStatus | Exception] = []
-        self.reads_update_status = True
         self.connect_error: Exception | None = None
         self._connected = False
         self.on_event: Any = None
@@ -143,11 +142,9 @@ class FakeTransport:
         self._record("update_check")
         return self.release_status
 
-    async def update_status(self) -> UpdateStatus | None:
+    async def update_status(self) -> UpdateStatus:
         """Return the next status of `progress` (an exception is raised), else the release's."""
         self._record("update_status")
-        if not self.reads_update_status:
-            return None
         if self.progress:
             step = self.progress.pop(0)
             if isinstance(step, Exception):
