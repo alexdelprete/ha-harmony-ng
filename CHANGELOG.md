@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.13] - 2026-12-03
+
 ### Removed
 
 - The MQTT transport. The integration now talks to the Hub only over its REST API and its
@@ -270,7 +272,8 @@ event bus (`api_version` 2 or newer). Requires Home Assistant 2026.11.0 or newer
 - Harmony NG brand images served by the integration.
 - Quality scale `platinum`: every Bronze to Platinum rule done or exempt.
 
-[Unreleased]: https://github.com/alexdelprete/ha-harmony-ng/compare/v0.1.12...HEAD
+[Unreleased]: https://github.com/alexdelprete/ha-harmony-ng/compare/v0.1.13...HEAD
+[0.1.13]: https://github.com/alexdelprete/ha-harmony-ng/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/alexdelprete/ha-harmony-ng/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/alexdelprete/ha-harmony-ng/compare/v0.1.10...v0.1.11
 [0.1.10]: https://github.com/alexdelprete/ha-harmony-ng/compare/v0.1.9...v0.1.10

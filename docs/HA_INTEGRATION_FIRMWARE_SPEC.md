@@ -3,9 +3,9 @@
 
 # Firmware specification for the Harmony NG Home Assistant integration
 
-Version 1.2, 2026-11-29 (1.1: 2026-11-09, 1.0: 2026-11-06). Companion to the integration's architecture document
-(`docs/HA_INTEGRATION_ARCHITECTURE.md` in the ha-harmony-ng repository), which holds the reasoning and the
-measurements. This document holds only what the firmware must do, item by item, so that an
+Version 1.3, 2026-12-03 (1.2: 2026-11-29, 1.1: 2026-11-09, 1.0: 2026-11-06). Companion to the integration's
+architecture document (`docs/HA_INTEGRATION_ARCHITECTURE.md` in the ha-harmony-ng repository), which holds the
+reasoning and the measurements. This document holds only what the firmware must do, item by item, so that an
 implementer can work through it without the design discussion.
 
 Version 1.1 records what was built. Where the implementation differs from version 1.0 the text
@@ -13,7 +13,11 @@ says so ("As built"); section 9 lists what was added beyond it.
 
 Version 1.2 adds the firmware update fields and their push (9.9).
 
-**Status** (upstream `iranl/harmony-ng`, 2026-11-29):
+Version 1.3 records that the integration is WebSocket only from its release 0.1.13 (discussion #351): section 1's
+contract is the API column. The Hub's MQTT layer (milestone 3) stays as built, for everyone who uses the Hub without the
+integration.
+
+**Status** (upstream `iranl/harmony-ng`, 2026-12-03):
 
 <!-- pyml disable md013 -->
 | Part | Upstream PR | State |
@@ -27,6 +31,7 @@ Version 1.2 adds the firmware update fields and their push (9.9).
 | Activity requests queued during a transition, `queued` in `activity_state` (follow-up) | #105 | merged |
 | Update fields in the hub object, `update_state` event, `update_status` action, capability `update_state` (9.9) | #326 | merged |
 | Same-version repair reports `restarting`, `update_run`, state file written with a rename (9.9) | #328 | merged |
+| The integration is WebSocket only; the Hub keeps its MQTT layer for other consumers (section 1) | discussion #351 | decided 2026-12-03; integration 0.1.13 |
 <!-- pyml enable md013 -->
 
 Everything above is in upstream main (#326 and #328 merged 2026-11-29); 9.9 marks what #328 added.
@@ -93,12 +98,14 @@ Everything above is in upstream main (#326 and #328 merged 2026-11-29); 9.9 mark
 
 ## 1. What the integration consumes
 
-The integration binds one transport per config entry, API (REST plus WebSocket) or MQTT, and expects
-the same information on both. This table is the contract. Everything in it is specified in detail in
-the milestones.
+The integration uses one transport, the API (REST plus WebSocket). Until its release 0.1.12 it could
+also use MQTT; release 0.1.13 removed that transport (discussion #351). The API column is the contract.
+The MQTT column lists where the Hub's MQTT layer carries the same information, which the Hub keeps for
+other consumers (Home Assistant MQTT discovery, Node-RED, openHAB); the integration no longer reads it.
+Everything in the table is specified in detail in the milestones.
 
 <!-- pyml disable md013 -->
-| Need | API transport | MQTT transport | Milestone |
+| Need | API transport (the contract) | MQTT, for other consumers | Milestone |
 | --- | --- | --- | --- |
 | Identity, version, capabilities | `GET /api/status` fields `hub_id`, `version`, `api_version`, `capabilities` | retained `<base>/hub` | 1, 3 |
 | Activity state and busy flag, pushed on every transition | `activity_state` WebSocket event | retained `<base>/activity_state` | 1, 3 |
@@ -701,6 +708,9 @@ working). The old command topics stay as aliases and MQTT-type devices keep thei
 The transport (`mqtt_client.c`), the settings endpoint `POST /api/mqtt-save`, the 4 KB packet buffer,
 the reconnect backoff and the LWT on `<base>/status` stay.
 
+**Since integration 0.1.13** (discussion #351) the integration no longer reads this layer. It stays as
+built for other consumers, and the items below still describe it.
+
 ### 5.1 Topic layout
 
 `<base>` is the configured base topic (default `harmony/hub`). All payloads are JSON objects with
@@ -1076,7 +1086,8 @@ configuration (no private data):
   `ir_raw_request.json`.
 - Milestone 2: `mdns_response.bin` and its decoded `mdns_response.json`.
 - Milestone 3: `mqtt_retained.json` (topic to payload after connect), `mqtt_activity_switch.ndjson`
-  (topic and payload per line), `mqtt_cmd_response.json`.
+  (topic and payload per line), `mqtt_cmd_response.json`. The integration no longer reads them since its
+  release 0.1.13.
 - Milestone 4: `hbus_provision.json`, `hbus_config.json`, `hbus_activity_switch.ndjson`,
   `ssdp_response.txt`, `description.xml`.
 
