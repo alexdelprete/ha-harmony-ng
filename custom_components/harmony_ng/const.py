@@ -42,13 +42,10 @@ TXT_ID: Final = "id"
 TXT_NAME: Final = "name"
 TXT_API: Final = "api"
 TXT_AUTH: Final = "auth"
-TXT_MQTT: Final = "mqtt"
-TXT_TOPIC: Final = "topic"
 
 # Repair issues (translations/en.json -> issues)
 ISSUE_FIRMWARE_TOO_OLD: Final = "firmware_too_old"
 ISSUE_LEGACY_ENABLED: Final = "legacy_enabled"
-ISSUE_MQTT_UNSUPPORTED: Final = "mqtt_unsupported"
 ISSUE_MQTT_DISCOVERY_ORPHANS: Final = "mqtt_discovery_orphans"
 ISSUE_KERNEL_INCOMPLETE: Final = "kernel_incomplete"
 
