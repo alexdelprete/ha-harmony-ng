@@ -8,11 +8,8 @@ and the firmware side know which flag unlocks what.
 Version 1.1 records what was built, up to integration release 0.1.7 and firmware specification 1.1. Where the
 implementation differs from version 1.0 the text says so ("As built"); section 7 lists what was added beyond it.
 
-Version 1.2 records the removal of the MQTT transport in integration release 0.1.13, decided in
-[Harmony-NG discussion 351](https://github.com/iranl/harmony-ng/discussions/351): the API transport (REST plus the
-WebSocket) is the only one. Sections 2.1 to 2.9 describe what exists now; the milestones (0, 5) and the decisions
-(6) keep their history, marked "Removed in 0.1.13" where they name the MQTT transport. Section 7.1 has the migration.
-The Hub's own MQTT, including Home Assistant MQTT discovery, is not affected.
+Version 1.2 describes the integration as WebSocket only, from release 0.1.13: the API transport (REST plus the
+WebSocket) is the only one. Section 7.1 records why the MQTT transport was removed and how entries were migrated.
 
 ## 0. Scope and delivery
 
@@ -26,8 +23,7 @@ Two components, one repository for now:
   its own repository and to PyPI (the name was free on 2026-11-06), the vendored copy is deleted
   and `manifest.json` pins the released version. The package keeps the discipline of a separate
   library from day one: no imports from the integration, relative imports only inside the package.
-- **ha-harmony-ng**, this repository: the custom integration. Until 0.1.12 it also had an MQTT transport, which
-  was Home Assistant specific and therefore not in the library; it was removed in 0.1.13.
+- **ha-harmony-ng**, this repository: the custom integration.
 
 Milestones, each one pull request per repository, aligned with the firmware ones:
 
@@ -219,7 +215,7 @@ custom_components/harmony_ng/
   entity.py          HarmonyNgEntity base, device helpers, remote identity migration
   transport/
     __init__.py      HarmonyNgTransport protocol, TransportEvent
-    api.py           ApiTransport (pyharmonyng), the only transport since 0.1.13
+    api.py           ApiTransport (pyharmonyng)
   remote.py select.py sensor.py binary_sensor.py button.py event.py infrared.py
   services.py        integration-level services
   repairs.py         issue creation and fix flows
@@ -268,12 +264,6 @@ boundary.
 **ApiTransport** wraps `HarmonyNgClient` and `HarmonyNgListener` with the session from
 `async_get_clientsession`. `connect` validates the status (hub id, version, capabilities), starts
 the listener and returns its snapshot.
-
-**Removed in 0.1.13: MqttTransport.** Until 0.1.12 a second transport read the Hub's retained MQTT topics and
-sent commands on `<base>/cmd` through the Home Assistant MQTT integration, with parity tests that held both
-transports to the same entities. It went because one path is cheaper to build and test, the Home Assistant bridge of
-the firmware's roadmap 4.3 runs over the WebSocket only, and the Hub sees at once when a WebSocket drops (Harmony-NG
-discussion 351). Entries set up on it are migrated (7.1).
 
 ### 2.3 Coordinator and state
 
@@ -340,7 +330,7 @@ their feature stay registered and unavailable, as the architecture doc requires.
 
 Entry data: `host`, `port`, `token` (optional). Entry unique id: `hub_id`. Entry title: the Hub name from the
 status. Options: `default_activity` (an activity name or `previous`), `delay_secs` (float, default 0.4). Version 1.2
-(1.1 until 0.1.12 also stored `transport` and `mqtt_base_topic`; 7.1).
+(entries of version 1.1 are migrated, 7.1).
 
 <!-- pyml disable md013 -->
 
@@ -356,10 +346,8 @@ status. Options: `default_activity` (an activity name or `previous`), `delay_sec
 
 <!-- pyml enable md013 -->
 
-Abort reasons translated by core (`already_configured`, `already_in_progress`,
-`reauth_successful`, `reconfigure_successful`) are not duplicated in `en.json`. Every form result
-passes `step_id`. Until 0.1.12 a `transport` step after the status call chose API or MQTT; it was removed with the
-MQTT transport.
+Abort reasons translated by core (`already_configured`, `already_in_progress`, `reauth_successful`,
+`reconfigure_successful`) are not duplicated in `en.json`. Every form result passes `step_id`.
 
 ### 2.6 Devices and identity
 
@@ -459,25 +447,21 @@ for the first and then start the update again instead of being refused as in pro
 `activity_switch` is the translated error `update_activity_switch`), then reads `update-status` every 3 s for up to 10
 minutes, connection errors during the restart included. It ends at a state that is not `running` or `restarting` once
 it has seen one of those or a connection loss (or after 30 s, for a Hub that reports no state), then runs one release
-check; `failed` raises `update_failed` with `update_error`. (Until 0.1.12 the MQTT transport had no read of the update
-state without a release check, so there the install waited for the Hub to come back after its restart.) `update_step`,
-`update_error`, `update_state` and `channel` are attributes. `kernel_incomplete` raises the error-level repair issue
-`kernel_incomplete`, in a refresh set of its own, until a check reports it false.
+check; `failed` raises `update_failed` with `update_error`. `update_step`, `update_error`, `update_state` and
+`channel` are attributes. `kernel_incomplete` raises the error-level repair issue `kernel_incomplete`, in a refresh
+set of its own, until a check reports it false.
 
-With capability `update_state` (firmware PR #326, from v4) the hub object carries `updating`,
-`update_state`, `update_target` (while `restarting`) and `update_error` (when `failed`): in
-`GET /api/status` and the snapshot's `hub` (and the Hub's retained MQTT `<base>/hub`, which this integration
-no longer reads); the WebSocket also sends the event `update_state`. `HubStatus` holds the fields and
-`UpdateStateEvent` applies them. With the capability, `in_progress`, the state and the error come from
-the pushed hub object, an update started elsewhere ends by itself (and a check runs when it does),
-and an install is followed by push, without `update-status` reads: `failed` ends
-it once the update was seen running or the connection lost (the hub object can still hold an earlier
-failure when the request returns), `idle` ends it once a restart was seen (`restarting`, or the
-connection lost and back) or the version changed. A same-version repair shows no `restarting` (the
-firmware reports it only for a newer target), and an `update.sh` from an older release shows a short
-`idle` before `failed`, so `idle` alone is not the end. Without a change for 30 s (a retry that failed
-the same way pushes nothing), the state as it is counts. The read-only `update_status` action is not
-used: it is admin only, while the pushed fields reach every role.
+With capability `update_state` (firmware PR #326, from v4) the hub object carries `updating`, `update_state`,
+`update_target` (while `restarting`) and `update_error` (when `failed`): in `GET /api/status` and the snapshot's
+`hub`; the WebSocket also sends the event `update_state`. `HubStatus` holds the fields and `UpdateStateEvent` applies
+them. With the capability, `in_progress`, the state and the error come from the pushed hub object, an update started
+elsewhere ends by itself (and a check runs when it does), and an install is followed by push, without `update-status`
+reads: `failed` ends it once the update was seen running or the connection lost (the hub object can still hold an
+earlier failure when the request returns), `idle` ends it once a restart was seen (`restarting`, or the connection
+lost and back) or the version changed. A same-version repair shows no `restarting` (the firmware reports it only for a
+newer target), and an `update.sh` from an older release shows a short `idle` before `failed`, so `idle` alone is not
+the end. Without a change for 30 s (a retry that failed the same way pushes nothing), the state as it is counts. The
+read-only `update_status` action is not used: it is admin only, while the pushed fields reach every role.
 
 `parallel_updates`: 0 on sensor, binary_sensor and event; 1 on remote, select, button and
 infrared, because the Hub serialises commands and a 409 would otherwise surface as an error.
@@ -525,15 +509,14 @@ Issues are created with the entry's id and refreshed with `async_refresh_issues`
 **As built**: the firmware keeps Home Assistant MQTT discovery (firmware specification 5.4), rebuilt on the v2 topics
 with the same object ids, so both sets of entities exist when a user enables discovery on the Hub and also sets up
 this integration. Since 0.1.8 `mqtt_discovery_orphans` is raised only while the Hub reports discovery off:
-`haDiscovery` in the WebSocket snapshot's `mqtt_status` and in the `mqtt_status` event (until 0.1.12 also
-`ha_discovery` in the retained MQTT `hub` object, which only the MQTT transport read). A missing setting is unknown
+`haDiscovery` in the WebSocket snapshot's `mqtt_status` and in the `mqtt_status` event. A missing setting is unknown
 and raises nothing. The check matches only the `mqtt` device whose identifiers carry `harmony-ng-<hub_id>`, and the
 coordinator refreshes the issue whenever the reported setting changes. The Hub clears its discovery configs itself
 when discovery is turned off, so the repair only catches a device left behind while Home Assistant was not listening.
 
 Diagnostics return the entry data with `host` and `token` redacted, the options, the last `HubState` as a dict with
-Bluetooth addresses redacted, the connection flag and the capabilities (the transport name went with the MQTT
-transport in 0.1.13). An entry loaded without a host returns the entry only.
+Bluetooth addresses redacted, the connection flag and the capabilities. An entry loaded without a host returns the
+entry only.
 
 ### 2.10 Base entity and naming
 
@@ -567,7 +550,7 @@ in code and the Hub announces itself over mDNS since firmware milestone 2. The n
 | `entity-category`, `entity-device-class`, `entity-disabled-by-default`, `entity-translations`, `icon-translations`, `exception-translations` | 2.7, 2.8, 2.10 |
 | `repair-issues`, `diagnostics` | 2.9 |
 | `docs-*` (twelve rules) | README sections in the order the rules list them: description, supported devices, installation, configuration parameters, actions, triggers, conditions, examples, data update, known limitations, troubleshooting, removal; written in I1 |
-| `async-dependency`, `strict-typing`, `inject-websession` | pyharmonyng (1.2); the MQTT transport's exemption from `inject-websession` went with it in 0.1.13 |
+| `async-dependency`, `strict-typing`, `inject-websession` | pyharmonyng (1.2) |
 
 <!-- pyml enable md013 -->
 
@@ -582,9 +565,6 @@ in code and the Hub announces itself over mDNS since firmware milestone 2. The n
   flow tests for every step and error in 2.5, including discovery address update. Migration
   tests for 7.1. Coordinator tests for reconnect, gap refetch and unavailability. Repair tests for each
   issue and the fix flow. Diagnostics snapshot. Services tests for validation and Hub errors.
-- **Parity (I2, removed in 0.1.13)**: the same fixture sequence was fed through the fake transport and through
-  `MqttTransport` on the mocked `mqtt` integration; every entity's registry identity, state and attributes had to
-  be identical between the two. The migration test of 7.1 now checks that an MQTT entry keeps its entities.
 - Coverage 97 percent or higher, enforced by the CI rule in CLAUDE.md.
 
 ## 5. Definition of done per milestone
@@ -637,7 +617,12 @@ in code and the Hub announces itself over mDNS since firmware milestone 2. The n
 
 ### 7.1 WebSocket only (0.1.13)
 
-The MQTT transport is gone (Harmony-NG discussion 351). What changed:
+Release 0.1.13 removed the MQTT transport, as decided in
+[Harmony-NG discussion 351](https://github.com/iranl/harmony-ng/discussions/351): one path to build and test, the
+Home Assistant bridge of the firmware's roadmap 4.3 runs over the WebSocket only, and the Hub sees at once when a
+WebSocket drops. Until then a second transport read the Hub's retained MQTT topics and sent commands on `<base>/cmd`
+through the Home Assistant MQTT integration, with parity tests that held both transports to the same entities. What
+changed:
 
 - Config entry version 1.2. `async_migrate_entry` drops `transport` and `mqtt_base_topic` from every entry of
   version 1.1 and keeps `host`, `port` and `token`. An MQTT entry becomes an API entry on the host the flow probed
