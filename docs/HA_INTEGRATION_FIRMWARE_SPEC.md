@@ -3,7 +3,7 @@
 
 # Firmware specification for the Harmony NG Home Assistant integration
 
-Version 1.1, 2026-11-09 (1.0: 2026-11-06). Companion to the integration's architecture document
+Version 1.2, 2026-11-29 (1.1: 2026-11-09, 1.0: 2026-11-06). Companion to the integration's architecture document
 (`docs/HA_INTEGRATION_ARCHITECTURE.md` in the ha-harmony-ng repository), which holds the reasoning and the
 measurements. This document holds only what the firmware must do, item by item, so that an
 implementer can work through it without the design discussion.
@@ -11,8 +11,11 @@ implementer can work through it without the design discussion.
 Version 1.1 records what was built. Where the implementation differs from version 1.0 the text
 says so ("As built"); section 9 lists what was added beyond it.
 
-**Status** (upstream `iranl/harmony-ng`, 2026-11-09):
+Version 1.2 adds the firmware update fields and their push (9.9).
 
+**Status** (upstream `iranl/harmony-ng`, 2026-11-29):
+
+<!-- pyml disable md013 -->
 | Part | Upstream PR | State |
 | --- | --- | --- |
 | Milestone 1 (3.1-3.13) | #97 (A1) | merged |
@@ -22,8 +25,11 @@ says so ("As built"); section 9 lists what was added beyond it.
 | Milestone 4 (Logitech shim, SSDP) | #103 (A3) | merged |
 | Section 9 additions | #104 (A4), #101 | merged |
 | Activity requests queued during a transition, `queued` in `activity_state` (follow-up) | #105 | merged |
+| Update fields in the hub object, `update_state` event, `update_status` action, capability `update_state` (9.9) | #326 | merged |
+| Same-version repair reports `restarting`, `update_run`, state file written with a rename (9.9) | #328 | merged |
+<!-- pyml enable md013 -->
 
-Everything above is in upstream main as of 2026-11-09 (#105 merged 19:14 UTC). The development Hub and remote run main.
+Everything above is in upstream main (#326 and #328 merged 2026-11-29); 9.9 marks what #328 added.
 
 ## 0. How to use this document
 
@@ -107,6 +113,7 @@ the milestones.
 | Raw infrared send | `POST /api/ir-raw` | `<base>/ir/raw` | 1, 3 |
 | Raw infrared capture | `POST /api/ir-capture`, `ir_received` event | `cmd` action `ir_capture`, `<base>/ir/received` | 1, 3 |
 | Firmware update check and install | `GET /api/update-status`, `POST /api/update-check`, `POST /api/update-apply` (exist) | `cmd` actions `update_check` and `update_apply` | 3 |
+| Firmware update state, pushed (as built, 9.9) | hub fields in `GET /api/status` and the snapshot, `update_state` event | retained `<base>/hub` | 9.9 |
 | Authentication | PAT or Bearer on REST and on the WebSocket upgrade | broker credentials | 1 |
 | Liveness | server WebSocket ping every 30 s | LWT on `<base>/status` (exists) | 1 |
 | Discovery | mDNS `_harmony-ng._tcp` with TXT record | same record | 2 |
@@ -193,10 +200,12 @@ and working on this firmware, independent of settings. Flags introduced by this 
 New settings live in `/data/harmony/config/settings.json` through `config_store`, appear in
 `GET /api/settings` and are accepted by `POST /api/settings`, with defaults when absent:
 
+<!-- pyml disable md013 -->
 | Key | Type | Default | Milestone |
 | --- | --- | --- | --- |
 | `mdns_enabled` | bool | true | 2 |
 | `legacy_enabled` | bool | false | 4 |
+<!-- pyml enable md013 -->
 
 Changing a setting takes effect without a restart.
 
@@ -1140,11 +1149,58 @@ first (queue of hosts waiting for a reconnect; connected hosts kept in `/tmp`). 
 506794a, power-off no longer disconnects the Bluetooth hosts (they drop off by themselves) and
 nothing is reconnected while the activity is off.
 
+### 9.9 Firmware update fields and their push (#326, #328)
+
+The authoritative text is `docs/API.md` 2.1 (fields), 10.13d (event), 8.1 (MQTT) in upstream; this
+section lists what the integration reads.
+
+<!-- pyml disable md018 -->
+1. Release fields in `GET /api/update-status` (and the `update_check` reply):
+   - `ota_installable`: `false` when the release in `remote_version` is shown but not installed
+     online (another major version, which the release bundle installs, or a release published
+     install-tool-only). Hubs on 3.0.0 or older ignore it.
+   - `release_url`: the release page on GitHub, built from the version.
+   - `next_major_version`: the next major release (v4) when the v3 branch names one, else `""`;
+     installed with the release bundle only.
+   - `kernel_incomplete`: `true` after an update whose Linux 6.18 kernel write failed twice; the Hub
+     must not be restarted, `update_available` stays `true` (the same version may be applied
+     again), and every route that ends in a reboot answers `409`.
+2. State fields, in the hub object (`GET /api/status`, the snapshot's `hub`, retained MQTT
+   `<base>/hub`) and in `GET /api/update-status`, when the capability `update_state` is listed:
+   - `updating`: `true` for `running` and `restarting`.
+   - `update_state`: `idle`, `running`, `restarting`, `failed`.
+   - `update_target`: the installed version, only while `restarting`.
+   - `update_error`: the first error line, untranslated, only when `failed`.
+   - `update_run` (#328): the id of the apply the state belongs to, 1 to 40 of letters, digits and
+     `-`; compare for equality only. One per apply, the same in `running`, `restarting` and
+     `failed`; absent when the Hub has no record of an apply. An `update.sh` from a release before
+     #328 writes none.
+3. Push: each change is the WebSocket event `update_state` (same fields) and a new retained
+   `<base>/hub`. The Hub sees a change when `update.sh` writes its state file, and at least once a
+   second. The command-channel action `update_status` (admin only) returns the same object with
+   `update_step` and the version fields; the pushed fields reach every role.
+4. Sequences:
+   - Good update: `running`, `restarting` (pushed about a second before the old daemon stops), then
+     the new daemon's snapshot and first `<base>/hub` at `idle`, with no `update_run` (the new
+     daemon removes the record).
+   - Repair of the running version (the kernel retry, `kernel_incomplete`): with #328 the same
+     sequence, `update_target` equal to `current_version`. Before #328 it showed `running`, `idle`
+     (old daemon), then the restart and `idle`, with no `restarting`.
+   - Failed update: `running` straight to `failed` (also after TERM or `kill -9`), no `idle` between.
+     Two applies that fail with the same `update_error` are two changes because `update_run`
+     differs (#328); before #328 the second one pushed nothing when the watcher had not seen the
+     first one end.
+   - An update that starts from a release before `update_state` reports `running`, then `idle`,
+     whether it failed or not.
+5. #328 also writes the state file with a rename, so the watcher never reads it half written (a
+   stray `idle` event between two states was possible before).
+<!-- pyml enable md018 -->
+
 ## Appendix A. Event payloads
 
 Reference shapes of the bus events as sent on the WebSocket and as MQTT payloads. `seq` and
-`ts` are added by the bus. The last three (`ir_received`, `ir_capture`, `mqtt_status`) came with
-3.14 and section 5 as built.
+`ts` are added by the bus. `ir_received`, `ir_capture` and `mqtt_status` came with
+3.14 and section 5 as built, `update_state` with 9.9.
 
 ```json
 {"type":"activity_state","activity":"123456","state":2,"stateName":"running","busy":false,"sending":false,"seq":1,"ts":0}
@@ -1156,6 +1212,7 @@ Reference shapes of the bus events as sent on the WebSocket and as MQTT payloads
 {"type":"ir_received","modulation":37700,"timings":[4537,-4518,505,-505,505,-1513,505,-55833],"seq":7,"ts":0}
 {"type":"ir_capture","ir_capture":true,"seq":8,"ts":0}
 {"type":"mqtt_status","enabled":true,"connected":true,"broker":"broker.example","port":1883,"baseTopic":"harmony/hub","haDiscovery":true,"seq":9,"ts":0}
+{"type":"update_state","updating":false,"update_state":"failed","update_run":"6f1c2b7e-0d4a-4c3e-9b52-1a8e7d3f0c61","update_error":"[-] Update refused: no valid release signature. Nothing was changed.","seq":10,"ts":0}
 ```
 
 `ir_received` reaches MQTT on `<base>/ir/received`; `ir_capture` republishes `<base>/hub` instead
