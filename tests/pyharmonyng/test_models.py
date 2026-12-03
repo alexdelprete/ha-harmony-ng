@@ -62,11 +62,10 @@ def test_hub_status_without_mqtt_and_uptime() -> None:
 
 
 def test_hub_status_discovery_setting() -> None:
-    """Only the retained MQTT hub object carries it; absent is unknown, not off."""
+    """Unknown from the hub object, also when the retained MQTT copy names it."""
     data = load_json("status")
     assert HubStatus.from_json(data).ha_discovery is None
-    assert HubStatus.from_json({**data, "ha_discovery": False}).ha_discovery is False
-    assert HubStatus.from_json({**data, "ha_discovery": "no"}).ha_discovery is None
+    assert HubStatus.from_json({**data, "ha_discovery": False}).ha_discovery is None
 
 
 def test_hub_status_rejects_old_firmware() -> None:
@@ -117,7 +116,6 @@ def test_activities_and_inventory() -> None:
     assert activities[0] == Activity("123456", "Watch TV", "Custom", 1)
 
     inventory = Inventory.from_json(load_json("inventory"))
-    assert inventory.version is None
     assert [d.id for d in inventory.devices] == ["70321456", "70321457", "70321458"]
     tv = inventory.device("70321456")
     assert tv is not None
@@ -129,22 +127,18 @@ def test_activities_and_inventory() -> None:
     assert inventory.device_by_name("nope") is None
 
 
-def test_device_from_mqtt_chunk() -> None:
+def test_device_keeps_named_commands_only() -> None:
     device = Device.from_json(
         {
             "id": "1",
             "name": "X",
             "commands": ["A", {"name": "B"}, {"raw": "no name"}, 7],
             "control_port": 2,
-            "inventory_version": "abc",
         }
     )
-    assert device.commands == ("A", "B")
+    assert device.commands == ("B",)
     assert device.control_port == 2
-    assert (
-        Inventory.from_json({"devices": [{"id": "1"}, "junk"], "inventory_version": "abc"}).version
-        == "abc"
-    )
+    assert [d.id for d in Inventory.from_json({"devices": [{"id": "1"}, "junk"]}).devices] == ["1"]
 
 
 def test_rf_status() -> None:

@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.13] - 2026-12-03
+
+### Removed
+
+- The MQTT transport. The integration now talks to the Hub only over its REST API and its
+  WebSocket, as decided in
+  [Harmony-NG discussion 351](https://github.com/iranl/harmony-ng/discussions/351): one path to
+  build and test, and the coming Home Assistant bridge needs the WebSocket anyway. The config flow
+  no longer asks for a transport, and reconfigure changes only host, port and token. The Hub's own
+  MQTT, including Home Assistant MQTT discovery, is not affected and stays available for users
+  without this integration.
+
+### Changed
+
+- Entries set up on MQTT move to the API transport automatically on the first start, on the Hub
+  address stored when they were added. Entities, devices and their ids stay as they are. The Hub's
+  API port must be reachable from Home Assistant; an entry that keeps retrying is fixed with
+  Reconfigure. An entry without a stored address gets a repair issue that asks to reconfigure it
+  with the Hub's host and port.
+
 ## [0.1.12] - 2026-11-29
 
 ### Added
@@ -252,7 +272,8 @@ event bus (`api_version` 2 or newer). Requires Home Assistant 2026.11.0 or newer
 - Harmony NG brand images served by the integration.
 - Quality scale `platinum`: every Bronze to Platinum rule done or exempt.
 
-[Unreleased]: https://github.com/alexdelprete/ha-harmony-ng/compare/v0.1.12...HEAD
+[Unreleased]: https://github.com/alexdelprete/ha-harmony-ng/compare/v0.1.13...HEAD
+[0.1.13]: https://github.com/alexdelprete/ha-harmony-ng/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/alexdelprete/ha-harmony-ng/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/alexdelprete/ha-harmony-ng/compare/v0.1.10...v0.1.11
 [0.1.10]: https://github.com/alexdelprete/ha-harmony-ng/compare/v0.1.9...v0.1.10

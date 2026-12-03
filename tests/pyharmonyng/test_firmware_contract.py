@@ -5,9 +5,10 @@ firmware's tests/fixtures/ha, which the firmware builds with its real writers
 (the RF status builder, hub_btstack's status file, a real infrared capture), at
 branch fix/activity-request-queue (#105, 6c480ce), upstream main plus the activity
 request queue, whose activity_state carries the queued request. snapshot.json,
-status.json and mqtt_retained.json, with update_status_response.json and
-ws_update_state.ndjson, come from upstream main at #326 (6e068116), which pushes the
-firmware update state.
+status.json, with update_status_response.json and ws_update_state.ndjson, come
+from upstream main at #326 (6e068116), which pushes the firmware update state.
+mqtt_retained.json is no longer kept: nothing reads the Hub's MQTT topics since the
+MQTT transport was removed in 0.1.13.
 The other fixtures are shaped for the integration tests; these keep the parsing
 honest about the key names the firmware really uses.
 """
@@ -21,7 +22,6 @@ from custom_components.harmony_ng.pyharmonyng import (
     CAP_UPDATE_STATE,
     Activity,
     BtStatus,
-    Device,
     HarmonyNgClient,
     HubStatus,
     Inventory,
@@ -117,29 +117,6 @@ def test_snapshot() -> None:
     assert snapshot.activity_state.queued is None
 
 
-def test_mqtt_retained() -> None:
-    retained = load_json(FIRMWARE + "mqtt_retained")
-    index = retained["harmony/hub/inventory/index"]
-    activities = [Activity.from_json(a) for a in index["activities"]]
-    assert [a.type for a in activities] == ["WatchTV", "Custom"]
-    chunks = [
-        v for k, v in retained.items() if k.startswith("harmony/hub/inventory/") and k[-1].isdigit()
-    ]
-    devices = [Device.from_json(chunk) for chunk in chunks]
-    assert sorted(d.type for d in devices) == ["MediaPlayer", "Television"]
-    assert all(d.commands for d in devices)
-    assert _hosts(BtStatus.from_json(retained["harmony/hub/bt"])) == HOSTS
-    assert retained["harmony/hub/activity_state"]["queued"] is None
-    rf = RfStatus.from_json(retained["harmony/hub/rf"])
-    assert rf.slot(1) is not None
-    hub = HubStatus.from_json(retained["harmony/hub/hub"])
-    assert hub.has(CAP_IR_CAPTURE)
-    assert hub.ir_capture is False
-    assert hub.ha_discovery is True
-    # ir/received is QoS 0 and never retained
-    assert not any(topic.endswith("/ir/received") for topic in retained)
-
-
 def test_ir_received() -> None:
     """A real capture: a soundbar's Volume Up."""
     (frame,) = load_frames(FIRMWARE + "ws_ir_received")
@@ -180,15 +157,13 @@ async def test_ir_capture_and_raw(client: HarmonyNgClient, hub: FakeHub) -> None
 
 
 def test_update_state_pushed() -> None:
-    """Firmware with capability update_state: the hub object, its event and the action."""
+    """Firmware with capability update_state: the hub object, its event and the action's reply."""
     status = HubStatus.from_json(load_json(FIRMWARE + "status"))
     assert status.has(CAP_UPDATE_STATE)
     assert status.update_state is UpdateState.IDLE
     snapshot = Snapshot.from_json(load_json(FIRMWARE + "snapshot"))
     assert snapshot.hub.has(CAP_UPDATE_STATE)
     assert snapshot.hub.update_state is UpdateState.IDLE
-    retained = HubStatus.from_json(load_json(FIRMWARE + "mqtt_retained")["harmony/hub/hub"])
-    assert retained.update_state is UpdateState.IDLE
 
     events = [parse(frame) for frame in load_frames(FIRMWARE + "ws_update_state")]
     assert all(isinstance(event, UpdateStateEvent) for event in events)
@@ -208,4 +183,3 @@ def test_update_state_pushed() -> None:
     assert failed.state is UpdateState.FAILED
     assert failed.error == "[-] Update refused: no valid release signature. Nothing was changed."
     assert failed.next_major_version is None
-    assert UpdateStatus.from_json(replies["mqtt_response"]).state is UpdateState.IDLE

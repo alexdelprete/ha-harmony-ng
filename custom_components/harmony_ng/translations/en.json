@@ -34,27 +34,14 @@
       },
       "reconfigure": {
         "title": "Reconfigure {name}",
-        "description": "Change how Home Assistant reaches this Hub, including the transport. The Hub must be the same unit; entities keep their ids whatever the transport.",
+        "description": "Change how Home Assistant reaches this Hub. The Hub must be the same unit; entities keep their ids.",
         "data": {
           "host": "Host",
           "port": "Port",
-          "token": "Personal Access Token",
-          "transport": "Transport",
-          "mqtt_base_topic": "MQTT base topic"
+          "token": "Personal Access Token"
         },
         "data_description": {
           "token": "Leave empty when the Hub does not require authentication."
-        }
-      },
-      "transport": {
-        "title": "Transport",
-        "description": "How Home Assistant talks to the Hub. The API is the default: direct, acknowledged, no third system. MQTT goes through your broker and the Home Assistant MQTT integration; the Hub must have MQTT enabled. Both offer the same entities and can be switched later without losing anything.",
-        "data": {
-          "transport": "Transport",
-          "mqtt_base_topic": "MQTT base topic"
-        },
-        "data_description": {
-          "mqtt_base_topic": "The base topic configured on the Hub, harmony/hub by default."
         }
       }
     },
@@ -63,9 +50,7 @@
       "invalid_auth": "The Hub refused the token.",
       "not_harmony_ng": "This is not a Hub running harmony-ng, or its firmware is too old to report an identity.",
       "unsupported_firmware": "The Hub's firmware is too old for this integration. Update harmony-ng on the Hub.",
-      "hub_mismatch": "The Hub at this address is a different unit than the one configured.",
-      "mqtt_not_configured": "The Home Assistant MQTT integration is not set up.",
-      "mqtt_unsupported": "No Hub state arrived on that base topic, or the Hub's MQTT layer is too old. Check that MQTT is enabled on the Hub with this base topic and that its firmware has the MQTT rewrite."
+      "hub_mismatch": "The Hub at this address is a different unit than the one configured."
     },
     "abort": {
       "already_configured": "This Hub is already configured.",
@@ -108,12 +93,6 @@
         "press": "Press and hold",
         "release": "Release",
         "release_all": "Release all keys"
-      }
-    },
-    "transport": {
-      "options": {
-        "api": "API (REST and WebSocket, recommended)",
-        "mqtt": "MQTT (through the Home Assistant MQTT integration)"
       }
     }
   },
@@ -373,6 +352,10 @@
     "legacy_enabled": {
       "title": "{name} has the Logitech protocol enabled",
       "description": "The Hub serves the stock Logitech protocol on port 8088, so the core Harmony integration can see the same Hub. Its entities would duplicate this integration's. Disable the setting on the Hub, or remove the core integration's entry for this Hub."
+    },
+    "host_missing": {
+      "title": "{name} needs its address",
+      "description": "This entry was set up with the MQTT transport, which this integration no longer has, and it has no Hub address to connect to instead. Open the integration's entry, choose Reconfigure and enter the Hub's host and port. Its entities keep their ids."
     },
     "mqtt_discovery_orphans": {
       "title": "{name}: MQTT discovery entities left behind",

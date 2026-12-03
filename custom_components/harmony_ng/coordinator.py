@@ -19,14 +19,12 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from .const import (
-    CONF_TRANSPORT,
     DEVICE_IDENTIFIER_PREFIX,
     DOMAIN,
     ISSUE_FIRMWARE_TOO_OLD,
     ISSUE_LEGACY_ENABLED,
     MANUFACTURER,
     MODEL_HUB,
-    TRANSPORT_API,
 )
 from .pyharmonyng import (
     POWER_OFF_ACTIVITY_ID,
@@ -204,11 +202,6 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
             raise ValueError("the config entry has no unique id")
         return unique_id
 
-    @property
-    def transport_name(self) -> str:
-        """Return the configured transport."""
-        return str(self.config_entry.data.get(CONF_TRANSPORT, TRANSPORT_API))
-
     async def _async_setup(self) -> None:
         """Connect and keep the first snapshot; activities and inventory follow."""
         try:
@@ -237,7 +230,7 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
                 translation_key="hub_mismatch",
                 translation_placeholders={"expected": self.hub_id, "found": snapshot.hub.hub_id},
             )
-        self._state = self._state_from_snapshot(snapshot, (), Inventory((), None))
+        self._state = self._state_from_snapshot(snapshot, (), Inventory(()))
         self._async_refresh_issues(legacy_enabled=snapshot.hub.legacy_enabled)
 
     async def _async_update_data(self) -> HubState:
@@ -428,7 +421,7 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
     def _handle_snapshot(self, snapshot: Snapshot) -> None:
         state = self.data or self._state
         activities = state.activities if state else ()
-        inventory = state.inventory if state else Inventory((), None)
+        inventory = state.inventory if state else Inventory(())
         new_state = self._state_from_snapshot(snapshot, activities, inventory)
         if state is not None:
             new_state = replace(new_state, rf=keep_known_products(state.rf, new_state.rf))

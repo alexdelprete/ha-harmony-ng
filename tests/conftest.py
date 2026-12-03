@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.harmony_ng.const import CONF_TOKEN, CONF_TRANSPORT, DOMAIN, TRANSPORT_API
+from custom_components.harmony_ng.const import CONF_TOKEN, DOMAIN
 from custom_components.harmony_ng.pyharmonyng import (
     Activity,
     CommandAction,
@@ -40,8 +40,6 @@ HOST = "192.0.2.10"
 class FakeTransport:
     """A transport fed by fixtures, recording every command it receives."""
 
-    name = TRANSPORT_API
-
     def __init__(self) -> None:
         self.snapshot = Snapshot.from_json(load_json("snapshot"))
         self.activities = tuple(
@@ -56,7 +54,6 @@ class FakeTransport:
         self.errors: dict[str, Exception] = {}
         # What update_status returns while an update runs, one per call
         self.progress: list[UpdateStatus | Exception] = []
-        self.reads_update_status = True
         self.connect_error: Exception | None = None
         self._connected = False
         self.on_event: Any = None
@@ -145,11 +142,9 @@ class FakeTransport:
         self._record("update_check")
         return self.release_status
 
-    async def update_status(self) -> UpdateStatus | None:
+    async def update_status(self) -> UpdateStatus:
         """Return the next status of `progress` (an exception is raised), else the release's."""
         self._record("update_status")
-        if not self.reads_update_status:
-            return None
         if self.progress:
             step = self.progress.pop(0)
             if isinstance(step, Exception):
@@ -219,12 +214,14 @@ def fake_transport() -> Generator[FakeTransport]:
 
 @pytest.fixture
 def mock_config_entry() -> MockConfigEntry:
-    """A config entry for the fixture Hub on the API transport."""
+    """A config entry for the fixture Hub, at the current version."""
     return MockConfigEntry(
         domain=DOMAIN,
         unique_id=HUB_ID,
         title="Living Room Hub",
-        data={CONF_HOST: HOST, CONF_PORT: 8089, CONF_TOKEN: None, CONF_TRANSPORT: TRANSPORT_API},
+        data={CONF_HOST: HOST, CONF_PORT: 8089, CONF_TOKEN: None},
+        version=1,
+        minor_version=2,
     )
 
 

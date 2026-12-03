@@ -9,20 +9,22 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.redact import async_redact_data
 
 from . import HarmonyNgConfigEntry
-from .const import CONF_MQTT_BASE_TOPIC, CONF_TOKEN
+from .const import CONF_TOKEN
 
-TO_REDACT = {"host", CONF_TOKEN, CONF_MQTT_BASE_TOPIC, "target", "bdaddr", "unique_id"}
+TO_REDACT = {"host", CONF_TOKEN, "target", "bdaddr", "unique_id"}
 
 
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: HarmonyNgConfigEntry
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
+    if not hasattr(entry, "runtime_data"):
+        # Loaded without a host: nothing but the entry to show
+        return {"entry": async_redact_data(entry.as_dict(), TO_REDACT), "state": None}
     coordinator = entry.runtime_data.coordinator
     state = coordinator.data
     return {
         "entry": async_redact_data(entry.as_dict(), TO_REDACT),
-        "transport": coordinator.transport_name,
         "connected": coordinator.transport.connected,
         "capabilities": sorted(coordinator.transport.capabilities),
         "state": async_redact_data(_to_plain(state), TO_REDACT) if state is not None else None,

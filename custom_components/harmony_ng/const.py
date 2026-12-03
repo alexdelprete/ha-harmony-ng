@@ -25,11 +25,11 @@ PLATFORMS: Final = [
 
 # Config entry data
 CONF_TOKEN: Final = "token"  # noqa: S105
+DEFAULT_PORT: Final = 8089
+# Keys of entries from before version 1.2, which async_migrate_entry removes
 CONF_TRANSPORT: Final = "transport"
 CONF_MQTT_BASE_TOPIC: Final = "mqtt_base_topic"
-TRANSPORT_API: Final = "api"
 TRANSPORT_MQTT: Final = "mqtt"
-DEFAULT_PORT: Final = 8089
 
 # Config entry options
 CONF_DEFAULT_ACTIVITY: Final = "default_activity"
@@ -42,13 +42,11 @@ TXT_ID: Final = "id"
 TXT_NAME: Final = "name"
 TXT_API: Final = "api"
 TXT_AUTH: Final = "auth"
-TXT_MQTT: Final = "mqtt"
-TXT_TOPIC: Final = "topic"
 
 # Repair issues (translations/en.json -> issues)
 ISSUE_FIRMWARE_TOO_OLD: Final = "firmware_too_old"
 ISSUE_LEGACY_ENABLED: Final = "legacy_enabled"
-ISSUE_MQTT_UNSUPPORTED: Final = "mqtt_unsupported"
+ISSUE_HOST_MISSING: Final = "host_missing"
 ISSUE_MQTT_DISCOVERY_ORPHANS: Final = "mqtt_discovery_orphans"
 ISSUE_KERNEL_INCOMPLETE: Final = "kernel_incomplete"
 

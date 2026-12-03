@@ -14,7 +14,6 @@ from custom_components.harmony_ng.const import DOMAIN, ISSUE_KERNEL_INCOMPLETE
 from custom_components.harmony_ng.pyharmonyng import (
     HarmonyNgBusyError,
     HarmonyNgConnectionError,
-    Snapshot,
     UpdateState,
     UpdateStatus,
 )
@@ -30,7 +29,6 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
 
 from .conftest import FakeTransport
-from .pyharmonyng.conftest import load_json
 
 ENTITY = "update.living_room_hub_firmware"
 INSTALLED = "2.2.0"
@@ -269,7 +267,7 @@ async def test_second_click_during_an_install_is_refused(
 ) -> None:
     """Refused at once as in progress, not queued to start the update again."""
     await setup(hass, mock_config_entry, fake_transport)
-    fake_transport.reads_update_status = False
+    fake_transport.progress = [replace(BASE, state=UpdateState.RUNNING)] * 10000
     first = hass.async_create_background_task(install(hass), "first install")
     for _ in range(10):
         await asyncio.sleep(0)
@@ -280,9 +278,11 @@ async def test_second_click_during_an_install_is_refused(
     assert [c for c in fake_transport.commands() if c[0] == "update_apply"] == [
         ("update_apply", ())
     ]
-    fake_transport.drop()
-    fake_transport.restore()
+    done = replace(BASE, current_version="2.3.0", latest_version="2.3.0", update_available=False)
+    fake_transport.release_status = done
+    fake_transport.progress = [done]
     await first
+    assert hass.states.get(ENTITY).attributes["in_progress"] is False
 
 
 async def test_terminal_state_before_the_update_started_does_not_end_it(
@@ -302,30 +302,6 @@ async def test_terminal_state_before_the_update_started_does_not_end_it(
         await install(hass)
     assert [c[0] for c in fake_transport.calls].count("update_status") == 3
     assert fake_transport.progress == []
-
-
-async def test_install_without_a_status_read_waits_for_the_restart(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry, fake_transport: FakeTransport
-) -> None:
-    """MQTT: no cheap read of the state; the Hub's return after its restart ends it."""
-    fake_transport.reads_update_status = False
-    await setup(hass, mock_config_entry, fake_transport)
-    task = hass.async_create_background_task(install(hass), "install")
-    for _ in range(10):
-        await asyncio.sleep(0)
-    assert not task.done()
-    assert hass.states.get(ENTITY).attributes["in_progress"] is True
-
-    updated = load_json("snapshot")
-    updated["hub"]["version"] = "2.3.0"
-    fake_transport.release_status = UpdateStatus("2.3.0", "2.3.0", False, "Up to date")
-    fake_transport.drop()
-    fake_transport.restore(Snapshot.from_json(updated))
-    await task
-    state = hass.states.get(ENTITY)
-    assert state.attributes["in_progress"] is False
-    assert state.attributes["installed_version"] == "2.3.0"
-    assert state.state == "off"
 
 
 async def test_install_that_never_ends(
