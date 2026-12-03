@@ -151,7 +151,6 @@
             'type': 'Streaming Media Player',
           }),
         ]),
-        'version': None,
       }),
       'last_activity_id': None,
       'last_button': None,

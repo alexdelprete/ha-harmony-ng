@@ -230,7 +230,7 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
                 translation_key="hub_mismatch",
                 translation_placeholders={"expected": self.hub_id, "found": snapshot.hub.hub_id},
             )
-        self._state = self._state_from_snapshot(snapshot, (), Inventory((), None))
+        self._state = self._state_from_snapshot(snapshot, (), Inventory(()))
         self._async_refresh_issues(legacy_enabled=snapshot.hub.legacy_enabled)
 
     async def _async_update_data(self) -> HubState:
@@ -421,7 +421,7 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
     def _handle_snapshot(self, snapshot: Snapshot) -> None:
         state = self.data or self._state
         activities = state.activities if state else ()
-        inventory = state.inventory if state else Inventory((), None)
+        inventory = state.inventory if state else Inventory(())
         new_state = self._state_from_snapshot(snapshot, activities, inventory)
         if state is not None:
             new_state = replace(new_state, rf=keep_known_products(state.rf, new_state.rf))

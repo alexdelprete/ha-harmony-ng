@@ -184,7 +184,6 @@ async def test_removed_command_loses_its_button(
             replace(device, commands=device.commands[1:]),
             *fake_transport.inventory.devices[1:],
         ),
-        version=None,
     )
     fake_transport.push({"type": "config_changed", "files": ["devices"], "seq": 91, "ts": 1})
     await hass.async_block_till_done()

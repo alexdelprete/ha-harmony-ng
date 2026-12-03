@@ -319,12 +319,11 @@ class Activity:
 
     @classmethod
     def from_json(cls, data: JsonDict) -> Self:
-        """Build from one item of `GET /api/activities` or the MQTT inventory index."""
+        """Build from one item of `GET /api/activities`."""
         return cls(
             id=_str(data, "id"),
             name=_str(data, "name", "label"),
-            # The MQTT index names it activityType: "type" is the message type there
-            type=_str(data, "activityType", "type"),
+            type=_str(data, "type"),
             order=_int(data, "order"),
         )
 
@@ -343,28 +342,23 @@ class Device:
 
     @classmethod
     def from_json(cls, data: JsonDict) -> Self:
-        """Build from one item of `GET /api/inventory` or an MQTT device chunk.
+        """Build from one item of `GET /api/inventory`.
 
-        The REST inventory lists commands as objects with the raw code; only the
-        name is kept. MQTT chunks list the names directly.
+        The inventory lists commands as objects with the raw code; only the name is kept.
         """
-        names: list[str] = []
-        for item in _list(data, "commands"):
-            if isinstance(item, Mapping):
-                name = _opt_str(item, "name")
-                if name is not None:
-                    names.append(name)
-            elif isinstance(item, str):
-                names.append(item)
+        names = tuple(
+            name
+            for item in _list(data, "commands")
+            if isinstance(item, Mapping) and (name := _opt_str(item, "name")) is not None
+        )
         return cls(
             id=_str(data, "id"),
             name=_str(data, "name", "label"),
-            # MQTT device chunks name it deviceType: "type" is the message type there
-            type=_str(data, "deviceType", "type"),
+            type=_str(data, "type"),
             manufacturer=_str(data, "manufacturer"),
             model=_str(data, "model"),
             control_port=_int(data, "controlPort", "control_port"),
-            commands=tuple(names),
+            commands=names,
         )
 
     def has_command(self, command: str) -> bool:
@@ -378,18 +372,16 @@ class Inventory:
     """Every configured device."""
 
     devices: tuple[Device, ...]
-    version: str | None
 
     @classmethod
     def from_json(cls, data: JsonDict) -> Self:
-        """Build from `GET /api/inventory`; `version` only exists on the MQTT index."""
+        """Build from `GET /api/inventory`."""
         return cls(
             devices=tuple(
                 Device.from_json(item)
                 for item in _list(data, "devices")
                 if isinstance(item, Mapping)
             ),
-            version=_opt_str(data, "inventory_version"),
         )
 
     def device(self, device_id: str) -> Device | None:

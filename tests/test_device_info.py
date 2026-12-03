@@ -97,7 +97,6 @@ async def test_configured_device_renamed_on_the_hub(
             replace(other, name="Renamed"),
             *fake_transport.inventory.devices[2:],
         ),
-        version=None,
     )
     fake_transport.push({"type": "config_changed", "files": ["devices"], "seq": 91, "ts": 1})
     await hass.async_block_till_done()

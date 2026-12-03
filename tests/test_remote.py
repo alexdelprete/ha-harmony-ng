@@ -324,7 +324,6 @@ async def test_device_remote_follows_inventory(
             *fake_transport.inventory.devices[:2],
             Device("9", "Projector", "Projector", "Epson", "X", 0, ("PowerToggle",)),
         ),
-        version=None,
     )
     fake_transport.push({"type": "config_changed", "files": ["devices"], "seq": 91, "ts": 1})
     await hass.async_block_till_done()
