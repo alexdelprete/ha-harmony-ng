@@ -1,7 +1,8 @@
-"""Transport abstraction: one entity model, interchangeable backends.
+"""What the coordinator needs from the connection to the Hub.
 
-Entities, services and the coordinator never know which transport is active. Both
-transports raise the library's exceptions and feed the same event objects.
+The API transport (REST plus the WebSocket) is the only implementation since the
+MQTT transport was removed in 0.1.13; tests replace it with a fake. It raises the
+library's exceptions and feeds the library's event objects.
 """
 
 from __future__ import annotations
@@ -27,9 +28,6 @@ type SnapshotCallback = Callable[[Snapshot], None]
 
 class HarmonyNgTransport(Protocol):
     """What the coordinator needs from a backend."""
-
-    name: str
-    """`api` or `mqtt`, for diagnostics."""
 
     @property
     def hub_id(self) -> str | None:

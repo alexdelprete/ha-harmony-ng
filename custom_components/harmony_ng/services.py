@@ -113,7 +113,8 @@ def _coordinator_for(call: ServiceCall) -> HarmonyNgCoordinator:
         entry = call.hass.config_entries.async_get_entry(entry_id)
         if entry is None or entry.domain != DOMAIN:
             continue
-        if entry.state is not ConfigEntryState.LOADED:
+        # Loaded without a host (an entry to reconfigure) has no coordinator either
+        if entry.state is not ConfigEntryState.LOADED or not hasattr(entry, "runtime_data"):
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="entry_not_loaded",

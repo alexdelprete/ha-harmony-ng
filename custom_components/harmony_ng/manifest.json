@@ -1,9 +1,6 @@
 {
   "domain": "harmony_ng",
   "name": "Harmony NG",
-  "after_dependencies": [
-    "mqtt"
-  ],
   "categories": [
     "buttons_remotes"
   ],

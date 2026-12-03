@@ -353,6 +353,10 @@
       "title": "{name} has the Logitech protocol enabled",
       "description": "The Hub serves the stock Logitech protocol on port 8088, so the core Harmony integration can see the same Hub. Its entities would duplicate this integration's. Disable the setting on the Hub, or remove the core integration's entry for this Hub."
     },
+    "host_missing": {
+      "title": "{name} needs its address",
+      "description": "This entry was set up with the MQTT transport, which this integration no longer has, and it has no Hub address to connect to instead. Open the integration's entry, choose Reconfigure and enter the Hub's host and port. Its entities keep their ids."
+    },
     "mqtt_discovery_orphans": {
       "title": "{name}: MQTT discovery entities left behind",
       "fix_flow": {

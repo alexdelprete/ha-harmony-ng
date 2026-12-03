@@ -268,7 +268,7 @@ async def test_receiver_capture_back_on_after_restart(
     await hass.async_block_till_done(wait_background_tasks=True)
     assert enables() == 2
 
-    # A new status that says off, while connected (e.g. republished over MQTT)
+    # A new status that says off, while connected (e.g. after a settings save on the Hub)
     fake_transport.restore(Snapshot.from_json(restarted))
     await hass.async_block_till_done(wait_background_tasks=True)
     assert enables() == 3

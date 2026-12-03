@@ -94,6 +94,8 @@ class HarmonyNgConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle the config flow for a Hub."""
 
     VERSION = 1
+    # 1.2: the MQTT transport is gone; async_migrate_entry drops its keys
+    MINOR_VERSION = 2
 
     def __init__(self) -> None:
         """Start with nothing known about the Hub."""

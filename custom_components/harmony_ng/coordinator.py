@@ -19,14 +19,12 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from .const import (
-    CONF_TRANSPORT,
     DEVICE_IDENTIFIER_PREFIX,
     DOMAIN,
     ISSUE_FIRMWARE_TOO_OLD,
     ISSUE_LEGACY_ENABLED,
     MANUFACTURER,
     MODEL_HUB,
-    TRANSPORT_API,
 )
 from .pyharmonyng import (
     POWER_OFF_ACTIVITY_ID,
@@ -203,11 +201,6 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
         if unique_id is None:
             raise ValueError("the config entry has no unique id")
         return unique_id
-
-    @property
-    def transport_name(self) -> str:
-        """Return the configured transport."""
-        return str(self.config_entry.data.get(CONF_TRANSPORT, TRANSPORT_API))
 
     async def _async_setup(self) -> None:
         """Connect and keep the first snapshot; activities and inventory follow."""

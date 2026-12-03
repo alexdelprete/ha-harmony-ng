@@ -23,13 +23,9 @@ from custom_components.harmony_ng.pyharmonyng import (
 
 from . import ConnectionCallback, EventCallback, SnapshotCallback
 
-TRANSPORT_NAME = "api"
-
 
 class ApiTransport:
     """REST for fetches and commands, the WebSocket for push and acknowledged commands."""
-
-    name = TRANSPORT_NAME
 
     def __init__(
         self,

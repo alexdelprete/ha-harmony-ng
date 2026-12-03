@@ -15,13 +15,12 @@
         'host': '**REDACTED**',
         'port': 8089,
         'token': None,
-        'transport': 'api',
       }),
       'disabled_by': None,
       'discovery_keys': dict({
       }),
       'domain': 'harmony_ng',
-      'minor_version': 1,
+      'minor_version': 2,
       'options': dict({
       }),
       'pref_disable_new_entities': False,
@@ -205,6 +204,5 @@
         ]),
       }),
     }),
-    'transport': 'api',
   })
 # ---
