@@ -41,8 +41,8 @@ def async_refresh_discovery_issue(
 ) -> None:
     """Raise or clear the issue; never while discovery is on or its setting unknown.
 
-    Firmware that does not report the setting (MQTT transport before firmware A4)
-    leaves it None, which is not the same as off.
+    Firmware that does not report the setting (no `haDiscovery` in the snapshot's
+    `mqtt_status`) leaves it None, which is not the same as off.
     """
     orphans = async_find_discovery_orphans(hass, hub_id) if ha_discovery is False else []
     with ir.async_refresh_issues(

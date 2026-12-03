@@ -62,11 +62,10 @@ def test_hub_status_without_mqtt_and_uptime() -> None:
 
 
 def test_hub_status_discovery_setting() -> None:
-    """Only the retained MQTT hub object carries it; absent is unknown, not off."""
+    """Unknown from the hub object, also when the retained MQTT copy names it."""
     data = load_json("status")
     assert HubStatus.from_json(data).ha_discovery is None
-    assert HubStatus.from_json({**data, "ha_discovery": False}).ha_discovery is False
-    assert HubStatus.from_json({**data, "ha_discovery": "no"}).ha_discovery is None
+    assert HubStatus.from_json({**data, "ha_discovery": False}).ha_discovery is None
 
 
 def test_hub_status_rejects_old_firmware() -> None:

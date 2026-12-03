@@ -202,7 +202,11 @@ class HubStatus:
     ir_capture: bool | None = None
     ir_capture_error: str | None = None
     ha_discovery: bool | None = None
-    """Whether the Hub publishes Home Assistant MQTT discovery; None while unknown."""
+    """Whether the Hub publishes Home Assistant MQTT discovery; None while unknown.
+
+    Set from the snapshot's `mqtt_status` and the `mqtt_status` event, never from the
+    hub object itself: only the retained MQTT `<base>/hub` carries it there.
+    """
     update_state: UpdateState | None = None
     """The firmware update's state, pushed with capability `update_state`; else None."""
     update_target: str | None = None
@@ -242,8 +246,6 @@ class HubStatus:
             boot_time=_opt_epoch(data, "boot_time"),
             ir_capture=bool(data["ir_capture"]) if data.get("ir_capture") is not None else None,
             ir_capture_error=_opt_str(data, "ir_capture_error"),
-            # Only the retained MQTT hub object carries it (firmware A4 onwards)
-            ha_discovery=_opt_bool(data, "ha_discovery"),
             # From firmware with capability update_state (GET /api/status has it before)
             update_state=_update_state(data) if "update_state" in data else None,
             update_target=_opt_version(data, "update_target"),
