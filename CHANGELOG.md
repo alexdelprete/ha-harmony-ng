@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Firmware updates on a Hub that reports `update_run` (harmony-ng with upstream pull request
+  328): the update entity tells the install it started from the run before it. A failed install
+  is reported at once, also when it fails with the same error as the previous attempt (that
+  used to take 30 seconds), and a failure left from an earlier attempt is never reported as
+  this install's.
+
 ## [0.1.15] - 2026-12-04
 
 ### Added

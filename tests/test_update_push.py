@@ -11,7 +11,12 @@ from unittest.mock import patch
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.harmony_ng.pyharmonyng import CAP_UPDATE_STATE, UpdateState, UpdateStatus
+from custom_components.harmony_ng.pyharmonyng import (
+    CAP_UPDATE_STATE,
+    HarmonyNgBusyError,
+    UpdateState,
+    UpdateStatus,
+)
 from homeassistant.components.update import DOMAIN as UPDATE_DOMAIN, SERVICE_INSTALL
 from homeassistant.const import ATTR_ENTITY_ID, Platform
 from homeassistant.core import HomeAssistant
@@ -244,3 +249,56 @@ async def test_install_that_never_ends(
     # The install stopped following; the Hub still reports the update running
     assert hass.states.get(ENTITY).attributes["update_state"] == "running"
     assert in_progress(hass)
+
+
+async def test_same_failure_again_ends_at_once(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, fake_transport: FakeTransport
+) -> None:
+    """With update_run, a run that fails like the one before ends at once, not after 30 s."""
+    pushing_hub(
+        fake_transport,
+        update_state=UpdateState.FAILED,
+        update_error="[-] flash full",
+        update_run="run-a",
+    )
+    await setup(hass, mock_config_entry, fake_transport)
+    task = start_install(hass)
+    await settle(hass)
+    assert not task.done()
+    # The same error, a new run, and the running state never seen
+    fake_transport.push(event("failed", 80, update_error="[-] flash full", update_run="run-b"))
+    with pytest.raises(HomeAssistantError, match="flash full"):
+        await task
+
+
+async def test_failure_of_the_run_before_never_ends_it(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, fake_transport: FakeTransport
+) -> None:
+    """The run before this install failed; its state, even settled, is not this one's end."""
+    pushing_hub(
+        fake_transport, update_state=UpdateState.FAILED, update_error="[-] old", update_run="run-a"
+    )
+    await setup(hass, mock_config_entry, fake_transport)
+    with (
+        patch("custom_components.harmony_ng.update.SETTLE_TIME", 0),
+        patch("custom_components.harmony_ng.update.INSTALL_TIMEOUT", 0.05),
+    ):
+        # Nothing else is pushed: the follow runs out and no failure is reported
+        await start_install(hass)
+
+
+async def test_update_running_elsewhere_ends_on_its_failure(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, fake_transport: FakeTransport
+) -> None:
+    """Busy: the run already going is the one followed, even with the update_run seen before."""
+    # The Hub still shows the record of run-a when the install is asked for
+    pushing_hub(fake_transport, update_state=UpdateState.IDLE, update_run="run-a")
+    await setup(hass, mock_config_entry, fake_transport)
+    fake_transport.errors["update_apply"] = HarmonyNgBusyError("busy", status="busy")
+    task = start_install(hass)
+    await settle(hass)
+    fake_transport.push(event("running", 90, update_run="run-a"))
+    fake_transport.push(event("failed", 91, update_error="[-] theirs", update_run="run-a"))
+    async with asyncio.timeout(2):
+        with pytest.raises(HomeAssistantError, match="theirs"):
+            await task

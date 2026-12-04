@@ -325,3 +325,28 @@ async def test_install_request_fails(
         await install(hass)
     assert ("update_status", ()) not in fake_transport.calls
     assert hass.states.get(ENTITY).attributes["in_progress"] is False
+
+
+async def test_runs_told_apart_over_rest(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, fake_transport: FakeTransport
+) -> None:
+    """Read over REST: the run before is not the end; this run's failure ends it at once."""
+    await setup(
+        hass,
+        mock_config_entry,
+        fake_transport,
+        state=UpdateState.FAILED,
+        error="[-] old",
+        run="run-a",
+    )
+    fake_transport.progress = [
+        replace(BASE, state=UpdateState.FAILED, error="[-] old", run="run-a"),
+        replace(BASE, state=UpdateState.FAILED, error="[-] new", run="run-b"),
+    ]
+    # The check after the follow reports the Hub as it is then
+    fake_transport.release_status = replace(
+        BASE, state=UpdateState.FAILED, error="[-] new", run="run-b"
+    )
+    with pytest.raises(HomeAssistantError, match="new"):
+        await install(hass)
+    assert fake_transport.progress == []

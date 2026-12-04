@@ -211,6 +211,8 @@ class HubStatus:
     """The firmware update's state, pushed with capability `update_state`; else None."""
     update_target: str | None = None
     update_error: str | None = None
+    update_run: str | None = None
+    """The id of the apply the update state belongs to (#328); None without a record of one."""
 
     @classmethod
     def from_json(cls, data: JsonDict) -> Self:
@@ -250,6 +252,7 @@ class HubStatus:
             update_state=_update_state(data) if "update_state" in data else None,
             update_target=_opt_version(data, "update_target"),
             update_error=_opt_str(data, "update_error"),
+            update_run=_opt_str(data, "update_run"),
         )
 
     def has(self, capability: str) -> bool:
@@ -754,6 +757,8 @@ class UpdateStatus:
     target: str | None = None
     error: str | None = None
     kernel_incomplete: bool = False
+    run: str | None = None
+    """The id of the apply the state belongs to (`update_run`); None without a record of one."""
 
     @property
     def updating(self) -> bool:
@@ -784,6 +789,7 @@ class UpdateStatus:
             target=_opt_version(data, "update_target"),
             error=_opt_str(data, "update_error"),
             kernel_incomplete=_bool(data, "kernel_incomplete"),
+            run=_opt_str(data, "update_run"),
         )
 
 

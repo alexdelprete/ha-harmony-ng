@@ -575,6 +575,7 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
                 update_state=event.state,
                 update_target=event.target,
                 update_error=event.error,
+                update_run=event.run,
             )
             return replace(state, hub=hub, received_at=now)
         if isinstance(event, IrCaptureEvent):
