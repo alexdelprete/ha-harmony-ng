@@ -105,6 +105,8 @@ class UpdateStateEvent(HubEvent):
     """The version being installed, only while `restarting`."""
     error: str | None
     """The update's first error line, only when `failed`."""
+    run: str | None = None
+    """The id of the apply this state belongs to (`update_run`), when the Hub has one."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,6 +198,7 @@ def _update_state_event(header: HubEvent, data: JsonDict) -> HubEvent:
         state=_update_state(data) or UpdateState.IDLE,
         target=_opt_version(data, "update_target"),
         error=_opt_str(data, "update_error"),
+        run=_opt_str(data, "update_run"),
     )
 
 

@@ -101,6 +101,7 @@
         'mdns_enabled': True,
         'mqtt': None,
         'update_error': None,
+        'update_run': None,
         'update_state': None,
         'update_target': None,
         'uptime_sec': 34821,
