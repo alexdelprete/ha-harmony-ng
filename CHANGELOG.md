@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The `harmony_ng.sleep_timer` action: powers the running activity off after the given minutes
+  (1 to 240), as the remote's Sleep Timer does; a new value moves the end of a running timer,
+  `0` cancels it. The Sleep timer sensor shows the result. Needs firmware with the sleep timer.
+
 ## [0.1.15] - 2026-12-04
 
 ### Added

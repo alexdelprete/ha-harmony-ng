@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from probatio import Invalid
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -10,6 +11,7 @@ from custom_components.harmony_ng.const import (
     ATTR_COMMAND,
     ATTR_DEVICE,
     ATTR_KEY,
+    ATTR_MINUTES,
     ATTR_ON,
     ATTR_PORT,
     ATTR_REPEATS,
@@ -20,14 +22,21 @@ from custom_components.harmony_ng.const import (
     SERVICE_ACTIVITY_HELP_ANSWER,
     SERVICE_BT_KEY,
     SERVICE_IR_SEND,
+    SERVICE_SLEEP_TIMER,
 )
-from custom_components.harmony_ng.pyharmonyng import HarmonyNgBusyError, KeyAction
+from custom_components.harmony_ng.pyharmonyng import (
+    HarmonyNgApiError,
+    HarmonyNgBusyError,
+    KeyAction,
+    Snapshot,
+)
 from homeassistant.const import ATTR_DEVICE_ID
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 
 from .conftest import HUB_ID, FakeTransport
+from .pyharmonyng.conftest import load_json
 
 
 def hub_device_id(hass: HomeAssistant, entry: MockConfigEntry) -> str:
@@ -165,3 +174,55 @@ async def test_target_errors(
         await hass.services.async_call(
             DOMAIN, SERVICE_ACTIVITY_CANCEL, {ATTR_DEVICE_ID: target}, blocking=True
         )
+
+
+async def test_sleep_timer(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, fake_transport: FakeTransport
+) -> None:
+    """Start, move and cancel; refused without an activity, a Hub error passes through."""
+    data = load_json("snapshot")
+    data["sleep_timer"] = {"active": False}
+    fake_transport.snapshot = Snapshot.from_json(data)
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    target = hub_device_id(hass, mock_config_entry)
+    for minutes in (30, 45, 0):
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_SLEEP_TIMER,
+            {ATTR_DEVICE_ID: target, ATTR_MINUTES: minutes},
+            blocking=True,
+        )
+    assert fake_transport.commands() == [
+        ("set_sleep_timer", (30,)),
+        ("set_sleep_timer", (45,)),
+        ("set_sleep_timer", (0,)),
+    ]
+    with pytest.raises(Invalid):
+        await hass.services.async_call(
+            DOMAIN, SERVICE_SLEEP_TIMER, {ATTR_DEVICE_ID: target, ATTR_MINUTES: 241}, blocking=True
+        )
+
+    fake_transport.errors["set_sleep_timer"] = HarmonyNgBusyError("no activity")
+    with pytest.raises(ServiceValidationError, match="needs a running activity"):
+        await hass.services.async_call(
+            DOMAIN, SERVICE_SLEEP_TIMER, {ATTR_DEVICE_ID: target, ATTR_MINUTES: 30}, blocking=True
+        )
+    fake_transport.errors["set_sleep_timer"] = HarmonyNgApiError("boom", code=500)
+    with pytest.raises(HomeAssistantError, match="boom"):
+        await hass.services.async_call(
+            DOMAIN, SERVICE_SLEEP_TIMER, {ATTR_DEVICE_ID: target, ATTR_MINUTES: 30}, blocking=True
+        )
+
+
+async def test_sleep_timer_unsupported(
+    hass: HomeAssistant, init_integration: MockConfigEntry, fake_transport: FakeTransport
+) -> None:
+    """Firmware without the timer: a clear error, nothing sent."""
+    target = hub_device_id(hass, init_integration)
+    with pytest.raises(ServiceValidationError, match="no sleep timer"):
+        await hass.services.async_call(
+            DOMAIN, SERVICE_SLEEP_TIMER, {ATTR_DEVICE_ID: target, ATTR_MINUTES: 30}, blocking=True
+        )
+    assert ("set_sleep_timer", (30,)) not in fake_transport.commands()

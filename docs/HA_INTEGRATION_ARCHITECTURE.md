@@ -288,8 +288,9 @@ quality_scale.yaml, brand/. tests/ mirror the modules with snapshot tests per pl
 
 **Services.** Entity services on the remote entity: send_command with device, delay_secs, hold_secs and num_repeats as
 in core, plus sync. Integration services registered in async_setup: ir_send for a device command by name with port and
-repeats; raw codes go through the infrared emitter entities instead, bt_key with key and action, activity_help and
-activity_cancel. All raise translated HomeAssistantError on failure and return response data where useful.
+repeats; raw codes go through the infrared emitter entities instead, bt_key with key and action, activity_help,
+activity_cancel and, as built in 0.1.16, sleep_timer. All raise translated HomeAssistantError on failure and return
+response data where useful.
 
 **Error handling.** The library raises typed exceptions: HarmonyNgConnectionError, HarmonyNgAuthError,
 HarmonyNgBusyError for 409, HarmonyNgApiError. The coordinator maps them to ConfigEntryAuthFailed, ConfigEntryNotReady
@@ -347,7 +348,8 @@ entity registry.
 <!-- pyml enable md013 -->
 
 Services beyond the remote entity's own: harmony_ng.ir_send (device and command by name, with port and repeats),
-harmony_ng.bt_key (key, action press, hold, release, target), harmony_ng.activity_help and harmony_ng.activity_cancel.
+harmony_ng.bt_key (key, action press, hold, release, target), harmony_ng.activity_help, harmony_ng.activity_cancel and
+harmony_ng.sleep_timer (minutes, 0 cancels; 0.1.16).
 All target the Hub device and raise translated errors.
 
 Diagnostics redact the host, token and Bluetooth addresses and include the last snapshot, the connection state, the

@@ -108,6 +108,9 @@ class FakeTransport:
     async def cancel_activity(self) -> None:
         self._record("cancel_activity")
 
+    async def set_sleep_timer(self, minutes: int) -> None:
+        self._record("set_sleep_timer", minutes)
+
     async def send_command(
         self, device_id: str, command: str, action: CommandAction, repeats: int
     ) -> None:

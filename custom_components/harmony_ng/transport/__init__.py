@@ -74,6 +74,9 @@ class HarmonyNgTransport(Protocol):
     async def cancel_activity(self) -> None:
         """Clear a stuck activity change."""
 
+    async def set_sleep_timer(self, minutes: int) -> None:
+        """Start the sleep timer for the running activity; 0 cancels it."""
+
     async def send_command(
         self, device_id: str, command: str, action: CommandAction, repeats: int
     ) -> None:

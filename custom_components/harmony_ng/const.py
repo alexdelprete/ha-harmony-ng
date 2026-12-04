@@ -57,6 +57,7 @@ SERVICE_ACTIVITY_HELP: Final = "activity_help"
 SERVICE_ACTIVITY_HELP_ANSWER: Final = "activity_help_answer"
 SERVICE_ACTIVITY_CANCEL: Final = "activity_cancel"
 SERVICE_SYNC: Final = "sync"
+SERVICE_SLEEP_TIMER: Final = "sleep_timer"
 
 ATTR_DEVICE: Final = "device"
 ATTR_COMMAND: Final = "command"
@@ -66,6 +67,8 @@ ATTR_KEY: Final = "key"
 ATTR_ACTION: Final = "action"
 ATTR_TARGET: Final = "target"
 ATTR_ON: Final = "on"
+ATTR_MINUTES: Final = "minutes"
+MAX_SLEEP_MINUTES: Final = 240
 
 IR_PORTS: Final = {"front": 1, "jack1": 2, "jack2": 4, "all": 7}
 MAX_REPEATS: Final = 10

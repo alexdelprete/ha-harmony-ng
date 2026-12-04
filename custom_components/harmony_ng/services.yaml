@@ -93,6 +93,23 @@ activity_cancel:
         device:
           integration: harmony_ng
 
+sleep_timer:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: harmony_ng
+    minutes:
+      required: true
+      example: 30
+      selector:
+        number:
+          min: 0
+          max: 240
+          unit_of_measurement: min
+          mode: box
+
 sync:
   target:
     entity:

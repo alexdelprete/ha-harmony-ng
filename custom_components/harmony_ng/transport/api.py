@@ -138,6 +138,10 @@ class ApiTransport:
             return
         await self._client.power_off()
 
+    async def set_sleep_timer(self, minutes: int) -> None:
+        """Start the sleep timer for the running activity over REST; 0 cancels it."""
+        await self._client.set_sleep_timer(minutes)
+
     async def cancel_activity(self) -> None:
         """Clear a stuck activity change."""
         if self._listener is not None and self._listener.connected:

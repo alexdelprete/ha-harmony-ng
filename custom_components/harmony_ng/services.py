@@ -1,4 +1,4 @@
-"""Integration services: raw device commands, Bluetooth keys, Help and cancel."""
+"""Integration services: raw device commands, Bluetooth keys, Help, cancel and the sleep timer."""
 
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ from .const import (
     ATTR_COMMAND,
     ATTR_DEVICE,
     ATTR_KEY,
+    ATTR_MINUTES,
     ATTR_ON,
     ATTR_PORT,
     ATTR_REPEATS,
@@ -30,15 +31,17 @@ from .const import (
     DOMAIN,
     IR_PORTS,
     MAX_REPEATS,
+    MAX_SLEEP_MINUTES,
     SERVICE_ACTIVITY_CANCEL,
     SERVICE_ACTIVITY_HELP,
     SERVICE_ACTIVITY_HELP_ANSWER,
     SERVICE_BT_KEY,
     SERVICE_IR_SEND,
+    SERVICE_SLEEP_TIMER,
 )
 from .coordinator import HarmonyNgCoordinator
-from .helpers import hub_call, resolve_command, resolve_device
-from .pyharmonyng import KeyAction
+from .helpers import hub_call, hub_error, resolve_command, resolve_device
+from .pyharmonyng import HarmonyNgBusyError, HarmonyNgError, KeyAction
 
 KEY_ACTIONS = {
     "tap": KeyAction.TAP,
@@ -76,6 +79,14 @@ HELP_ANSWER_SCHEMA = probatio.Schema(
     }
 )
 TARGET_ONLY_SCHEMA = probatio.Schema(TARGET_SCHEMA)
+SLEEP_TIMER_SCHEMA = probatio.Schema(
+    {
+        **TARGET_SCHEMA,
+        probatio.Required(ATTR_MINUTES): probatio.All(
+            probatio.Coerce(int), probatio.Range(min=0, max=MAX_SLEEP_MINUTES)
+        ),
+    }
+)
 
 
 @callback
@@ -95,6 +106,9 @@ def async_setup_services(hass: HomeAssistant) -> None:
     )
     hass.services.async_register(
         DOMAIN, SERVICE_ACTIVITY_CANCEL, _async_activity_cancel, schema=TARGET_ONLY_SCHEMA
+    )
+    hass.services.async_register(
+        DOMAIN, SERVICE_SLEEP_TIMER, _async_sleep_timer, schema=SLEEP_TIMER_SCHEMA
     )
 
 
@@ -169,3 +183,21 @@ async def _async_activity_help_answer(call: ServiceCall) -> None:
 async def _async_activity_cancel(call: ServiceCall) -> None:
     coordinator = _coordinator_for(call)
     await hub_call(coordinator.transport.cancel_activity())
+
+
+async def _async_sleep_timer(call: ServiceCall) -> None:
+    """Start the sleep timer for the running activity, or move its end; 0 minutes cancels it."""
+    coordinator = _coordinator_for(call)
+    if coordinator.data.sleep_timer is None:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="sleep_timer_unsupported"
+        )
+    try:
+        await coordinator.transport.set_sleep_timer(call.data[ATTR_MINUTES])
+    except HarmonyNgBusyError as err:
+        # 409: no activity runs, or the running one is being stopped
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="sleep_timer_no_activity"
+        ) from err
+    except HarmonyNgError as err:
+        raise hub_error(err) from err

@@ -129,6 +129,7 @@ Besides the standard `remote` actions, the integration provides:
 | `harmony_ng.activity_help` | Re-sends the running activity's start commands and returns the devices whose power is a toggle |
 | `harmony_ng.activity_help_answer` | Answers the Help question for one device |
 | `harmony_ng.activity_cancel` | Clears a stuck activity change |
+| `harmony_ng.sleep_timer` | Powers the running activity off after `minutes` (1 to 240), as the remote's Sleep Timer does; a new value moves the end, `0` cancels it. Needs firmware with the sleep timer and a running activity |
 | `harmony_ng.sync` | Pushes the Hub's configuration to the remotes |
 
 <!-- pyml enable md013 -->

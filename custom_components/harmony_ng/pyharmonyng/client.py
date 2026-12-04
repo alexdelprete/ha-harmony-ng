@@ -23,6 +23,7 @@ from .models import (
     Inventory,
     KeyAction,
     RfStatus,
+    SleepTimer,
     UpdateStatus,
 )
 
@@ -213,6 +214,14 @@ class HarmonyNgClient:
     async def cancel_activity(self) -> None:
         """Clear a stuck activity change and return the orchestrator to idle."""
         await self._post("/api/activity-cancel")
+
+    async def set_sleep_timer(self, minutes: int) -> SleepTimer:
+        """Start the sleep timer for the running activity (1 to 240 minutes); 0 cancels it.
+
+        Raises:
+            HarmonyNgBusyError: no activity runs, or the running one is being stopped.
+        """
+        return SleepTimer.from_json(await self._post("/api/sleep-timer", {"minutes": minutes}))
 
     async def send_command(
         self,
