@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from custom_components.harmony_ng.pyharmonyng import (
     EVENT_TYPES,
     ActivityProgressEvent,
@@ -13,6 +15,8 @@ from custom_components.harmony_ng.pyharmonyng import (
     IrReceivedEvent,
     MqttStatusEvent,
     RfStatusEvent,
+    SleepTimer,
+    SleepTimerEvent,
     parse,
 )
 
@@ -100,6 +104,7 @@ def test_event_types_listed() -> None:
         "ir_capture",
         "mqtt_status",
         "update_state",
+        "sleep_timer",
     } == EVENT_TYPES
 
 
@@ -131,3 +136,44 @@ def test_ir_received_event() -> None:
     assert event.signal.modulation == 38000
     assert len(event.signal.timings) == 8
     assert "ir_received" in EVENT_TYPES
+
+
+def test_sleep_timer_event() -> None:
+    """The frames of API.md 10.13e: started, then ran out."""
+    started = parse(
+        {
+            "type": "sleep_timer",
+            "seq": 70,
+            "ts": 1796029200,
+            "active": True,
+            "activity": "1",
+            "minutes": 30,
+            "endsAt": 1796031000,
+            "remainingS": 1800,
+            "reason": "started",
+        }
+    )
+    assert isinstance(started, SleepTimerEvent)
+    assert started.timer == SleepTimer(
+        active=True,
+        activity_id="1",
+        minutes=30,
+        ends_at=datetime.fromtimestamp(1796031000, UTC),
+        remaining_s=1800,
+        reason="started",
+    )
+    expired = parse(
+        {
+            "type": "sleep_timer",
+            "seq": 84,
+            "ts": 1796031000,
+            "active": False,
+            "activity": None,
+            "minutes": None,
+            "endsAt": None,
+            "remainingS": None,
+            "reason": "expired",
+        }
+    )
+    assert isinstance(expired, SleepTimerEvent)
+    assert expired.timer == SleepTimer(False, None, None, None, None, "expired")

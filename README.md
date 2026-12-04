@@ -35,6 +35,10 @@ no longer speak the Logitech protocol.
   during an activity change.
 - Activity select and one button per activity, activity state, firmware and last-boot sensors,
   a busy indicator.
+- A Sleep timer sensor: when the Hub's activity sleep timer powers the running activity off
+  (set from a remote, the Hub's web UI or its API), with the activity and the minutes as
+  attributes; unknown while no timer runs. It needs firmware with the sleep timer and is
+  unavailable on older firmware.
 - A firmware update entity that follows the Hub's own release check: it offers what the Hub
   offers (also installing the same version again to finish an update whose kernel write
   failed), shows the install's progress until the Hub has restarted, and reports why an update

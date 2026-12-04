@@ -97,6 +97,9 @@
       },
       "battery_reported_at": {
         "default": "mdi:battery-clock"
+      },
+      "sleep_timer": {
+        "default": "mdi:timer-sand"
       }
     },
     "update": {

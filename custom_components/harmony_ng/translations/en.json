@@ -202,6 +202,30 @@
           "stopping": "Stopping"
         }
       },
+      "sleep_timer": {
+        "name": "Sleep timer",
+        "state_attributes": {
+          "activity": {
+            "name": "Activity"
+          },
+          "activity_id": {
+            "name": "Activity id"
+          },
+          "minutes": {
+            "name": "Minutes"
+          },
+          "reason": {
+            "name": "Last change",
+            "state": {
+              "started": "Started",
+              "cancelled": "Cancelled",
+              "activity_changed": "Activity changed",
+              "warning": "One minute left",
+              "expired": "Ran out"
+            }
+          }
+        }
+      },
       "firmware": {
         "name": "Firmware"
       },

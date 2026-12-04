@@ -205,6 +205,8 @@
           }),
         ]),
       }),
+      'sleep_timer': None,
+      'sleep_timer_ends_at': None,
     }),
   })
 # ---

@@ -21,6 +21,7 @@ from custom_components.harmony_ng.pyharmonyng import (
     RemoteButton,
     RfSlot,
     RfStatus,
+    SleepTimer,
     Snapshot,
     UpdateState,
     UpdateStatus,
@@ -383,3 +384,36 @@ def test_bt_status_daemon_file() -> None:
     assert status.target is None
     assert not any(h.connected for h in status.hosts)
     assert not BtStatus.from_json({"hosts": []}).running
+
+
+def test_snapshot_sleep_timer() -> None:
+    """Absent on firmware without the timer; an object, or null, on firmware with it."""
+    data = load_json("snapshot")
+    assert Snapshot.from_json(data).sleep_timer is None
+    idle = {"active": False, "activity": None, "minutes": None, "endsAt": None, "remainingS": None}
+    assert Snapshot.from_json({**data, "sleep_timer": idle}).sleep_timer == SleepTimer(
+        False, None, None, None, None
+    )
+    assert Snapshot.from_json({**data, "sleep_timer": None}).sleep_timer == SleepTimer(
+        False, None, None, None, None
+    )
+    running = {
+        "active": True,
+        "activity": "1",
+        "minutes": 30,
+        "endsAt": 1796031000,
+        "remainingS": 1795,
+    }
+    timer = Snapshot.from_json({**data, "sleep_timer": running}).sleep_timer
+    assert timer is not None
+    assert (timer.activity_id, timer.minutes, timer.remaining_s, timer.reason) == (
+        "1",
+        30,
+        1795,
+        None,
+    )
+    # Stale fields of a timer that is not running are not kept
+    stale = {**running, "active": False}
+    assert Snapshot.from_json({**data, "sleep_timer": stale}).sleep_timer == SleepTimer(
+        False, None, None, None, None
+    )

@@ -51,6 +51,8 @@ from .pyharmonyng import (
     RfSlot,
     RfStatus,
     RfStatusEvent,
+    SleepTimer,
+    SleepTimerEvent,
     Snapshot,
     UpdateStateEvent,
 )
@@ -135,6 +137,10 @@ class HubState:
     connected: bool
     received_at: datetime
     booted_at: datetime | None = None
+    sleep_timer: SleepTimer | None = None
+    """None while the Hub's firmware has no sleep timer."""
+    sleep_timer_ends_at: datetime | None = None
+    """When the running timer ends, from its remaining time on arrival (not the Hub's clock)."""
 
     def activity_name(self, activity_id: str) -> str | None:
         """Return the name of an activity, or None for power off and unknown ids."""
@@ -529,6 +535,8 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
             connected=True,
             received_at=now,
             booted_at=booted_at,
+            sleep_timer=snapshot.sleep_timer,
+            sleep_timer_ends_at=_sleep_timer_ends_at(snapshot.sleep_timer, now),
         )
 
     def _apply_event(self, state: HubState, event: HubEvent) -> HubState:
@@ -554,6 +562,13 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
         if isinstance(event, MqttStatusEvent) and event.ha_discovery is not None:
             hub = replace(state.hub, ha_discovery=event.ha_discovery)
             return replace(state, hub=hub, received_at=now)
+        if isinstance(event, SleepTimerEvent):
+            return replace(
+                state,
+                sleep_timer=event.timer,
+                sleep_timer_ends_at=_sleep_timer_ends_at(event.timer, now),
+                received_at=now,
+            )
         if isinstance(event, UpdateStateEvent):
             hub = replace(
                 state.hub,
@@ -860,6 +875,15 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
 
 def _host_keys(state: HubState) -> set[str]:
     return {host.bdaddr.casefold() for host in state.bt.hosts if host.bdaddr}
+
+
+def _sleep_timer_ends_at(timer: SleepTimer | None, now: datetime) -> datetime | None:
+    """Return when a running timer ends: its remaining time from now, else the Hub's endsAt."""
+    if timer is None or not timer.active:
+        return None
+    if timer.remaining_s is not None:
+        return now + timedelta(seconds=timer.remaining_s)
+    return timer.ends_at
 
 
 def _inventory_keys(state: HubState) -> set[tuple[str, tuple[str, ...], bool]]:
