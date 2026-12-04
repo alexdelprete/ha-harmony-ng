@@ -11,6 +11,7 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from custom_components.harmony_ng.pyharmonyng import Snapshot
+from custom_components.harmony_ng.sensor import _sleep_timer_attributes
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -132,3 +133,128 @@ async def test_battery_report_time(
     await hass.async_block_till_done()
     assert hass.states.get("sensor.harmony_ultimate_battery").state == "unknown"
     assert hass.states.get(entity).state == "unknown"
+
+
+SLEEP_TIMER = "sensor.living_room_hub_sleep_timer"
+IDLE_TIMER = {
+    "active": False,
+    "activity": None,
+    "minutes": None,
+    "endsAt": None,
+    "remainingS": None,
+}
+
+
+def sleep_timer(seq: int, reason: str, remaining_s: int | None = None, **fields: object) -> dict:
+    """Return a sleep_timer event: running with remaining_s left, else not running."""
+    running = remaining_s is not None
+    return {
+        "type": "sleep_timer",
+        "seq": seq,
+        "ts": 0,
+        "active": running,
+        "activity": "123456" if running else None,
+        "minutes": 30 if running else None,
+        # The Hub's clock is wrong on purpose: the end comes from remainingS
+        "endsAt": 1 if running else None,
+        "remainingS": remaining_s,
+        "reason": reason,
+        **fields,
+    }
+
+
+@pytest.mark.freeze_time("2026-12-04T21:00:00+00:00")
+async def test_sleep_timer(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    fake_transport: FakeTransport,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """When the Hub powers the activity off; unknown while no timer runs."""
+    data = load_json("snapshot")
+    data["sleep_timer"] = IDLE_TIMER
+    fake_transport.snapshot = Snapshot.from_json(data)
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    state = hass.states.get(SLEEP_TIMER)
+    assert state.state == "unknown"
+    assert state.attributes["activity"] is None
+
+    fake_transport.push(sleep_timer(70, "started", 1800))
+    await hass.async_block_till_done()
+    state = hass.states.get(SLEEP_TIMER)
+    assert state.state == "2026-12-04T21:30:00+00:00"
+    assert state.attributes["activity"] == "Watch TV"
+    assert state.attributes["activity_id"] == "123456"
+    assert state.attributes["minutes"] == 30
+    assert state.attributes["reason"] == "started"
+
+    freezer.tick(timedelta(minutes=29))
+    fake_transport.push(sleep_timer(71, "warning", 60))
+    await hass.async_block_till_done()
+    state = hass.states.get(SLEEP_TIMER)
+    assert state.state == "2026-12-04T21:30:00+00:00"
+    assert state.attributes["reason"] == "warning"
+
+    freezer.tick(timedelta(minutes=1))
+    fake_transport.push(sleep_timer(72, "expired"))
+    await hass.async_block_till_done()
+    state = hass.states.get(SLEEP_TIMER)
+    assert state.state == "unknown"
+    assert state.attributes["reason"] == "expired"
+    assert state.attributes["minutes"] is None
+
+
+@pytest.mark.freeze_time("2026-12-04T21:00:00+00:00")
+async def test_sleep_timer_running_at_connect(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, fake_transport: FakeTransport
+) -> None:
+    """A timer set before Home Assistant connected comes with the snapshot."""
+    data = load_json("snapshot")
+    data["sleep_timer"] = {
+        "active": True,
+        "activity": "999",
+        "minutes": 60,
+        "endsAt": 1,
+        "remainingS": 600,
+    }
+    fake_transport.snapshot = Snapshot.from_json(data)
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    state = hass.states.get(SLEEP_TIMER)
+    assert state.state == "2026-12-04T21:10:00+00:00"
+    # An activity the Hub no longer lists: its id, no name
+    assert state.attributes["activity"] is None
+    assert state.attributes["activity_id"] == "999"
+    assert state.attributes["reason"] is None
+
+
+async def test_sleep_timer_without_remaining_time(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, fake_transport: FakeTransport
+) -> None:
+    """Without remainingS the Hub's own end time counts."""
+    data = load_json("snapshot")
+    data["sleep_timer"] = {
+        "active": True,
+        "activity": "123456",
+        "minutes": 30,
+        "endsAt": 1796031000,
+    }
+    fake_transport.snapshot = Snapshot.from_json(data)
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    state = hass.states.get(SLEEP_TIMER)
+    assert state.state == datetime.fromtimestamp(1796031000, UTC).isoformat()
+
+
+async def test_sleep_timer_unsupported(
+    hass: HomeAssistant, init_integration: MockConfigEntry
+) -> None:
+    """Firmware without the timer: the sensor is there, unavailable, with no attributes."""
+    state = hass.states.get(SLEEP_TIMER)
+    assert state.state == "unavailable"
+    assert "reason" not in state.attributes
+    assert _sleep_timer_attributes(init_integration.runtime_data.coordinator.data) == {}

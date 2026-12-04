@@ -1,7 +1,4 @@
-"""Events the Hub pushes, parsed from WebSocket frames or MQTT payloads.
-
-Both transports carry the same JSON objects, so one parser serves both.
-"""
+"""Events the Hub pushes on the WebSocket, parsed from their frames."""
 
 from __future__ import annotations
 
@@ -17,6 +14,7 @@ from .models import (
     JsonDict,
     RemoteButton,
     RfStatus,
+    SleepTimer,
     UpdateState,
     _int,
     _list,
@@ -110,6 +108,13 @@ class UpdateStateEvent(HubEvent):
 
 
 @dataclass(frozen=True, slots=True)
+class SleepTimerEvent(HubEvent):
+    """The sleep timer started, was cancelled, is about to run out or ran out."""
+
+    timer: SleepTimer
+
+
+@dataclass(frozen=True, slots=True)
 class MqttStatusEvent(HubEvent):
     """The Hub's MQTT client connected, dropped, or its settings were saved."""
 
@@ -127,6 +132,7 @@ EVENT_IR_RECEIVED: Final = "ir_received"
 EVENT_IR_CAPTURE: Final = "ir_capture"
 EVENT_MQTT_STATUS: Final = "mqtt_status"
 EVENT_UPDATE_STATE: Final = "update_state"
+EVENT_SLEEP_TIMER: Final = "sleep_timer"
 
 
 def _activity_state(header: HubEvent, data: JsonDict) -> HubEvent:
@@ -193,6 +199,10 @@ def _update_state_event(header: HubEvent, data: JsonDict) -> HubEvent:
     )
 
 
+def _sleep_timer(header: HubEvent, data: JsonDict) -> HubEvent:
+    return SleepTimerEvent(header.type, header.seq, header.ts, timer=SleepTimer.from_json(data))
+
+
 _PARSERS: Final[Mapping[str, Callable[[HubEvent, JsonDict], HubEvent]]] = {
     EVENT_ACTIVITY_STATE: _activity_state,
     EVENT_ACTIVITY_PROGRESS: _activity_progress,
@@ -204,6 +214,7 @@ _PARSERS: Final[Mapping[str, Callable[[HubEvent, JsonDict], HubEvent]]] = {
     EVENT_IR_CAPTURE: _ir_capture,
     EVENT_MQTT_STATUS: _mqtt_status,
     EVENT_UPDATE_STATE: _update_state_event,
+    EVENT_SLEEP_TIMER: _sleep_timer,
 }
 
 EVENT_TYPES: Final = frozenset(_PARSERS)

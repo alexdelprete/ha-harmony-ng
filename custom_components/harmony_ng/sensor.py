@@ -1,10 +1,11 @@
-"""Sensors: activity state, firmware and uptime of the Hub; battery of each remote."""
+"""Sensors: activity state, sleep timer, firmware and uptime of the Hub; battery of each remote."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorEntityDescription
 from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfElectricPotential
@@ -23,6 +24,9 @@ class HarmonyNgSensorDescription(SensorEntityDescription):
     """A Hub sensor read from the state."""
 
     value_fn: Callable[[HubState], StateType | datetime]
+    supported_fn: Callable[[HubState], bool] = lambda _: True
+    """Whether the Hub's firmware has the feature; the entity stays, unavailable, when not."""
+    attributes_fn: Callable[[HubState], dict[str, Any]] | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -32,6 +36,20 @@ class HarmonyNgSlotSensorDescription(SensorEntityDescription):
     value_fn: Callable[[RfSlot], StateType | datetime]
 
 
+def _sleep_timer_attributes(state: HubState) -> dict[str, Any]:
+    """Return the timer's activity, its minutes and why it last changed."""
+    timer = state.sleep_timer
+    if timer is None:
+        return {}
+    activity_id = timer.activity_id
+    return {
+        "activity": state.activity_name(activity_id) if activity_id is not None else None,
+        "activity_id": activity_id,
+        "minutes": timer.minutes,
+        "reason": timer.reason,
+    }
+
+
 HUB_SENSORS: tuple[HarmonyNgSensorDescription, ...] = (
     HarmonyNgSensorDescription(
         key="activity_state",
@@ -39,6 +57,14 @@ HUB_SENSORS: tuple[HarmonyNgSensorDescription, ...] = (
         options=[status.value for status in ActivityStatus],
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda state: state.activity.state.value,
+    ),
+    HarmonyNgSensorDescription(
+        key="sleep_timer",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        # When the Hub powers the activity off; unknown while no timer runs
+        value_fn=lambda state: state.sleep_timer_ends_at,
+        supported_fn=lambda state: state.sleep_timer is not None,
+        attributes_fn=_sleep_timer_attributes,
     ),
     HarmonyNgSensorDescription(
         key="firmware",
@@ -107,9 +133,20 @@ class HarmonyNgHubSensor(HarmonyNgEntity, SensorEntity):
     entity_description: HarmonyNgSensorDescription
 
     @property
+    def available(self) -> bool:
+        """Unavailable while the Hub's firmware lacks the feature."""
+        return super().available and self.entity_description.supported_fn(self.state_data)
+
+    @property
     def native_value(self) -> StateType | datetime:
         """Return the value read from the state."""
         return self.entity_description.value_fn(self.state_data)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return the attributes read from the state, if the sensor has any."""
+        attributes_fn = self.entity_description.attributes_fn
+        return attributes_fn(self.state_data) if attributes_fn is not None else None
 
 
 class HarmonyNgSlotSensor(HarmonyNgEntity, SensorEntity):

@@ -171,7 +171,8 @@ has_screen, battery_percent, charging, voltage_mv, config_version, hub_config_ve
 sw_version, last_seen_s), `RfStatus` (running, connected, pairing_active, slots), `BtHost` (bdaddr,
 name, connected), `BtStatus` (running, connected, target, hosts), `ButtonEvent` (slot, 0 when
 the event names none, button, action, device_id, command, source, ts), `Snapshot` (hub, activity_state, bt_status, rf_status,
-config_files: Mapping[str, int], seq, gap), `HelpResult`.
+config_files: Mapping[str, int], seq, gap, sleep_timer), `SleepTimer` (active, activity_id, minutes,
+ends_at, remaining_s, reason; 0.1.15), `HelpResult`.
 
 **As built**: `HubStatus` also has `commit`, `firmware`, `boot_time` (Unix time from the Hub, `None` until its clock
 is set), `ir_capture` and `ir_capture_error` (present only while the receiver has a problem). `RfSlot` also has
@@ -282,6 +283,8 @@ class HubState:
     last_button: ButtonEvent | None
     connected: bool
     received_at: datetime
+    sleep_timer: SleepTimer | None         # 0.1.15; None on firmware without the timer
+    sleep_timer_ends_at: datetime | None   # arrival time plus remainingS while one runs
 ```
 
 - `_async_setup`: `transport.connect()`, then `fetch_activities` and `fetch_inventory`, build the
@@ -416,6 +419,7 @@ the address lowercased and colons removed.
 | select | `activity` | Hub | none | options `PowerOff` plus activity names, as core (the Hub's own PowerOff entry left out) | current activity; selecting `PowerOff` powers off | always |
 | sensor | `activity_state` | Hub | diagnostic | enum `idle`, `starting`, `running`, `stopping` | `ActivityState.state` | always |
 | sensor | `firmware` | Hub | diagnostic | none | `version` | always |
+| sensor | `sleep_timer` | Hub | none | timestamp | when the running sleep timer powers the activity off: the snapshot's `sleep_timer` and the `sleep_timer` event, the end taken as arrival time plus `remainingS` (the Hub's `endsAt` only without it, its clock may not be set); unknown while none runs; attributes `activity`, `activity_id`, `minutes`, `reason` (0.1.15) | the Hub reports `sleep_timer` (firmware with the timer has the key in the snapshot) |
 | sensor | `uptime` (named Last boot) | Hub | diagnostic, disabled | timestamp | as built: the Hub's `boot_time`; on firmware without it, or before its clock is set, `received_at - uptime_sec` once per snapshot | always |
 | binary_sensor | `busy` | Hub | diagnostic | running | `busy or sending` | always |
 | binary_sensor | `bt_host_{bdaddr}` | Hub | diagnostic | connectivity | host connected; attributes `name`, `bdaddr` | created and removed dynamically with the paired host list |

@@ -325,6 +325,7 @@ entity registry.
 | select | Activity | activity state, inventory | Hub | none | options PowerOff plus activity names, same as core |
 | sensor | Activity state | orchestrator state | Hub | diagnostic | enum: idle, starting, running, stopping |
 | sensor | Firmware | status | Hub | diagnostic | harmony-ng version string |
+| sensor | Sleep timer | sleep_timer in the snapshot and its event | Hub | none | as built in 0.1.15: timestamp of the activity's power off by the Hub's sleep timer, unknown while none runs |
 | sensor | Uptime, named Last boot | status | Hub | diagnostic, disabled by default | timestamp device class; the Hub's boot_time as built |
 | sensor | Battery | rf_status | Remote slot | diagnostic | device class battery, percent |
 | sensor | Battery voltage | rf_status | Remote slot | diagnostic, disabled by default | voltage device class, millivolts, shown in volts as built |

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A Sleep timer sensor on the Hub: when the Hub's activity sleep timer will power the running
+  activity off, with the activity, the minutes and the reason of the last change (started,
+  cancelled, activity changed, one minute left, ran out) as attributes. Unknown while no timer
+  runs; unavailable on firmware without the sleep timer.
+
 ## [0.1.14] - 2026-12-04
 
 ### Added

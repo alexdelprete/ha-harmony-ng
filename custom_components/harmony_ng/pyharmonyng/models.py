@@ -629,6 +629,37 @@ class RemoteButton:
 
 
 @dataclass(frozen=True, slots=True)
+class SleepTimer:
+    """The activity sleep timer: the Hub powers off the running activity when it runs out.
+
+    From `GET /api/sleep-timer`, the snapshot's `sleep_timer` and the `sleep_timer` event.
+    One timer per Hub, in its RAM only.
+    """
+
+    active: bool
+    activity_id: str | None
+    minutes: int | None
+    ends_at: datetime | None
+    """`endsAt`, by the Hub's clock."""
+    remaining_s: int | None
+    reason: str | None = None
+    """Why it changed (events only): started, cancelled, activity_changed, warning, expired."""
+
+    @classmethod
+    def from_json(cls, data: JsonDict) -> Self:
+        """Build from the timer's state object."""
+        active = _bool(data, "active")
+        return cls(
+            active=active,
+            activity_id=_opt_str(data, "activity") if active else None,
+            minutes=_opt_int(data, "minutes") if active else None,
+            ends_at=_opt_epoch(data, "endsAt") if active else None,
+            remaining_s=_opt_int(data, "remainingS") if active else None,
+            reason=_opt_str(data, "reason"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class Snapshot:
     """Everything the Hub knows, sent after a WebSocket connect."""
 
@@ -640,6 +671,8 @@ class Snapshot:
     seq: int
     gap: bool = False
     """True when events were missed since the previous connection."""
+    sleep_timer: SleepTimer | None = None
+    """The sleep timer's state; None on firmware without the timer (no `sleep_timer` key)."""
 
     @classmethod
     def from_json(cls, data: JsonDict) -> Self:
@@ -657,6 +690,10 @@ class Snapshot:
             rf_status=RfStatus.from_json(_dict(data, "rf_status")),
             config_files={str(key): _int(files, key) for key in files},
             seq=_int(data, "seq"),
+            # The key is there (null while the Hub cannot report it) on firmware with the timer
+            sleep_timer=(
+                SleepTimer.from_json(_dict(data, "sleep_timer")) if "sleep_timer" in data else None
+            ),
         )
 
     def with_gap(self, gap: bool) -> Snapshot:
