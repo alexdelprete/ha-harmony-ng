@@ -166,7 +166,7 @@ default to `None` so an older firmware never raises in parsing:
 legacy_enabled, mdns_enabled, mqtt: MqttInfo | None), `ActivityState` (activity_id, state:
 ActivityStatus enum idle, starting, running, stopping, busy, sending), `Activity` (id, name,
 type, order), `Device` (id, name, type, manufacturer, model, control_port, commands:
-tuple[str, ...]), `Inventory` (devices, version), `RfSlot` (slot, active, remote_id, model,
+tuple[str, ...], mqtt), `Inventory` (devices), `RfSlot` (slot, active, remote_id, model,
 has_screen, battery_percent, charging, voltage_mv, config_version, hub_config_version, in_sync,
 sw_version, last_seen_s), `RfStatus` (running, connected, pairing_active, slots), `BtHost` (bdaddr,
 name, connected), `BtStatus` (running, connected, target, hosts), `ButtonEvent` (slot, button,
@@ -426,6 +426,7 @@ the address lowercased and colons removed.
 | button | `wake` | Remote | config | none | `rf_wake(slot)` | `rf_wake` capability |
 | button | `sleep` | Remote | config | none | `rf_sleep(slot)` | slot active |
 | event | `button` | Remote | none | event types `press`, `release`; device class button | fired on `ButtonEvent` for the slot; attributes `button`, `device_id`, `command`, `source` | slot active |
+| event | `commands` | MQTT-type configured device (child device) | none | event types `press`, `release`; device class button | fired on a `ButtonEvent` without a slot, with source `api` and the device's id: the command the Hub sent to the device (0.1.14) | device in the inventory and MQTT-type |
 | infrared | `ir_front`, `ir_jack1`, `ir_jack2` | Hub | none | emitter; jacks disabled by default | `InfraredEmitterEntity.async_send_command`: `ir_raw(command.modulation, command.get_raw_timings(), port, command.repeat_count)` with port 1, 2, 4 | `ir_raw` capability |
 | infrared | `ir_receiver` | Hub | none | receiver; disabled by default | turns the Hub's capture on in `async_added_to_hass` and off on removal; every `ir_received` event becomes `InfraredReceivedSignal(timings, modulation)`. As built: the mode is off after every Hub start, so the receiver turns it on again when the Hub comes back or a new hub object reports it off, follows the `ir_capture` event, and retries a failed start every 30 s while the Hub does not report it on (0.1.5) | `ir_capture` capability |
 | update | `firmware_update` | Hub | config | firmware; `INSTALL` | installed = `hub.version`; latest from the Hub's release check, polled every 24 h and run on add, after an install and when the Hub comes back with a new version; `install` calls `update_apply`. As built (0.1.12): follows the Hub's `update_available` and `ota_installable`, reports progress, see the paragraph after this table | always |

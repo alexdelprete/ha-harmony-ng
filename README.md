@@ -43,6 +43,10 @@ no longer speak the Logitech protocol.
   has left the Hub without a bootable kernel.
 - Each configured device is a child device of the Hub with its own `remote` entity and one button
   per command it knows. The command buttons are disabled by default; enable the ones you use.
+  They send a command from Home Assistant; they do not show commands the Hub sends by itself.
+- Each MQTT-type device (a "virtual" device whose commands the Hub publishes on MQTT) has a
+  Commands `event` entity that fires on every command the Hub sends to it, whether from a remote
+  key, an activity step, the Hub's web UI or Home Assistant, so Home Assistant can act on it.
 - Per remote: battery, voltage, charging and configuration-sync sensors, wake and sleep buttons,
   and an `event` entity for every key press and release.
 - Infrared emitters for the front blaster and the two emitter jacks, usable by Home Assistant's
@@ -129,7 +133,9 @@ All actions target the Hub device; the entity action `harmony_ng.sync` targets t
 ### Triggers and conditions
 
 Every remote has an `event` entity that fires on each key press and release with the key name,
-the mapped device and command as attributes; use it with the **event** trigger. Activity changes
+the mapped device and command as attributes; use it with the **event** trigger. Each MQTT-type
+device's Commands `event` entity fires the same way for every command the Hub sends to that
+device, with the command as attribute. Activity changes
 are available as state triggers on the `select` and `sensor` entities and as conditions on the
 `remote` entity's state and `current_activity` attribute.
 
@@ -160,6 +166,15 @@ triggers:
 conditions:
   - condition: template
     value_template: "{{ trigger.event.data.button == 'Menu' }}"
+
+# Act on a command the Hub sends to an MQTT-type device (here a device named Lights)
+triggers:
+  - trigger: event
+    entity_id: event.lights_commands
+    event_type: press
+conditions:
+  - condition: template
+    value_template: "{{ trigger.event.data.command == 'PowerToggle' }}"
 ```
 
 ## Data updates

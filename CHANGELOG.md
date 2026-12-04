@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A Commands `event` entity for each MQTT-type ("virtual") device, which fires on every command
+  the Hub sends to that device: from a remote key, an activity step, the Hub's web UI or Home
+  Assistant. Automations can now act on those commands. Reported in
+  [harmony-ng issue 364](https://github.com/iranl/harmony-ng/issues/364); Refs #72.
+
+### Fixed
+
+- Button events without a remote slot no longer fire on the remote in slot 1. Commands sent to
+  MQTT-type devices and Bluetooth remote keys appeared there as key presses, and a remote key
+  bound to an MQTT-type device fired twice. Refs #72.
+
 ## [0.1.13] - 2026-12-03
 
 ### Removed
