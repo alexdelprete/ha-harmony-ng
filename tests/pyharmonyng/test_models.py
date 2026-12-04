@@ -207,8 +207,45 @@ def test_bt_status() -> None:
 def test_remote_button() -> None:
     press = RemoteButton.from_json(load_frames("ws_button")[0])
     assert press == RemoteButton(1, "VolumeUp", "press", "70321456", "VolumeUp", "elite_rf")
+    # Without a slot the event is no RF remote's key: slot 0, never slot 1
     minimal = RemoteButton.from_json({"command": "Menu"})
-    assert minimal == RemoteButton(1, "Menu", "press", None, "Menu", "")
+    assert minimal == RemoteButton(0, "Menu", "press", None, "Menu", "")
+
+
+@pytest.mark.parametrize(
+    ("fields", "mqtt"),
+    [
+        ({}, False),
+        ({"type": "Television", "manufacturer": "Samsung"}, False),
+        ({"mqttEnabled": True}, True),
+        ({"mqttEnabled": 1}, True),
+        ({"mqttEnabled": "true"}, True),
+        ({"mqttEnabled": "1"}, True),
+        ({"mqttEnabled": False}, False),
+        ({"mqttEnabled": 0}, False),
+        ({"mqttEnabled": "no"}, False),
+        ({"type": "MQTT"}, True),
+        ({"type": "Virtual mqtt switch"}, True),
+        ({"manufacturer": "MQTT"}, True),
+        ({"mqttEnabled": 0.5}, False),
+        ({"mqttEnabled": 2.0}, True),
+        ({"mqttTopic": "home/lamp"}, True),
+        ({"mqttTopic": ""}, False),
+        # Sent by their own branch first, whatever else they carry
+        ({"type": "HTTP", "manufacturer": "MQTT Gateway"}, False),
+        ({"type": "tcp", "mqttEnabled": True}, False),
+        ({"type": "BT", "mqttTopic": "home/lamp"}, False),
+        ({"type": "Bluetooth keyboard", "mqttEnabled": 1}, False),
+        ({"type": "plugin:shelly", "mqttEnabled": True}, False),
+        ({"plugin": "shelly", "mqttTopic": "home/lamp"}, False),
+        # A combined device: its transports decide, not the other fields
+        ({"type": "Combined", "transports": ["ir", "mqtt"]}, True),
+        ({"type": "Combined", "transports": ["ir", "bt", 7], "mqttEnabled": True}, False),
+    ],
+)
+def test_device_mqtt(fields: dict[str, object], mqtt: bool) -> None:
+    """The firmware's own rule for a device whose commands go out as MQTT messages."""
+    assert Device.from_json({"id": "1", "name": "X", **fields}).mqtt is mqtt
 
 
 def test_snapshot() -> None:

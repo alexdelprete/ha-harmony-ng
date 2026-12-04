@@ -166,11 +166,11 @@ default to `None` so an older firmware never raises in parsing:
 legacy_enabled, mdns_enabled, mqtt: MqttInfo | None), `ActivityState` (activity_id, state:
 ActivityStatus enum idle, starting, running, stopping, busy, sending), `Activity` (id, name,
 type, order), `Device` (id, name, type, manufacturer, model, control_port, commands:
-tuple[str, ...]), `Inventory` (devices, version), `RfSlot` (slot, active, remote_id, model,
+tuple[str, ...], mqtt), `Inventory` (devices), `RfSlot` (slot, active, remote_id, model,
 has_screen, battery_percent, charging, voltage_mv, config_version, hub_config_version, in_sync,
 sw_version, last_seen_s), `RfStatus` (running, connected, pairing_active, slots), `BtHost` (bdaddr,
-name, connected), `BtStatus` (running, connected, target, hosts), `ButtonEvent` (slot, button,
-action, device_id, command, ts), `Snapshot` (hub, activity_state, bt_status, rf_status,
+name, connected), `BtStatus` (running, connected, target, hosts), `ButtonEvent` (slot, 0 when
+the event names none, button, action, device_id, command, source, ts), `Snapshot` (hub, activity_state, bt_status, rf_status,
 config_files: Mapping[str, int], seq, gap), `HelpResult`.
 
 **As built**: `HubStatus` also has `commit`, `firmware`, `boot_time` (Unix time from the Hub, `None` until its clock
@@ -304,8 +304,12 @@ class HubState:
   until the remote reboots. When a slot's `product_name` turns `None` while its `remote_id` is unchanged, the
   coordinator keeps the model fields it had for that remote (`keep_known_products`); at setup it takes the model from
   the device registry. Another remote has another unit id and inherits nothing.
-- Button events are not state: the coordinator fans them out to per-slot listeners that the
-  event entities register in `async_added_to_hass`.
+- Button events are not state: the coordinator hands each one to at most one owner, whose event entity
+  registered a listener in `async_added_to_hass` (0.1.14): an event with a slot to that remote; an event
+  without a slot, with source `api` and a device id (a command the Hub sent to that device) to the device's
+  Commands entity when the inventory marks it MQTT-type, and to nobody otherwise; every other event
+  without a slot (a Bluetooth remote's key, a button press posted without a slot or device) to the Hub's
+  Button entity. A remote key bound to an MQTT-type device sends both events, and each owner sees its own.
 - When a remote's unit id first appears, the coordinator re-keys the device and entity registry
   entries (2.6) and schedules a reload of the entry so the live entities pick up the new keys.
 
@@ -426,6 +430,8 @@ the address lowercased and colons removed.
 | button | `wake` | Remote | config | none | `rf_wake(slot)` | `rf_wake` capability |
 | button | `sleep` | Remote | config | none | `rf_sleep(slot)` | slot active |
 | event | `button` | Remote | none | event types `press`, `release`; device class button | fired on `ButtonEvent` for the slot; attributes `button`, `device_id`, `command`, `source` | slot active |
+| event | `hub_button` | Hub | none | event types `press`, `release`; device class button | fired on every `ButtonEvent` without a slot that is a key, not a command to a device (source `api` with a device id): a Bluetooth remote's keys, a button press posted without a slot (0.1.14); same attributes | always |
+| event | `commands` | MQTT-type configured device (child device) | none | event types `press`, `release`; device class button | fired on a `ButtonEvent` without a slot, with source `api` and the device's id: the command the Hub sent to the device (0.1.14) | device in the inventory and MQTT-type |
 | infrared | `ir_front`, `ir_jack1`, `ir_jack2` | Hub | none | emitter; jacks disabled by default | `InfraredEmitterEntity.async_send_command`: `ir_raw(command.modulation, command.get_raw_timings(), port, command.repeat_count)` with port 1, 2, 4 | `ir_raw` capability |
 | infrared | `ir_receiver` | Hub | none | receiver; disabled by default | turns the Hub's capture on in `async_added_to_hass` and off on removal; every `ir_received` event becomes `InfraredReceivedSignal(timings, modulation)`. As built: the mode is off after every Hub start, so the receiver turns it on again when the Hub comes back or a new hub object reports it off, follows the `ir_capture` event, and retries a failed start every 30 s while the Hub does not report it on (0.1.5) | `ir_capture` capability |
 | update | `firmware_update` | Hub | config | firmware; `INSTALL` | installed = `hub.version`; latest from the Hub's release check, polled every 24 h and run on add, after an install and when the Hub comes back with a new version; `install` calls `update_apply`. As built (0.1.12): follows the Hub's `update_available` and `ota_installable`, reports progress, see the paragraph after this table | always |
