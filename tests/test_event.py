@@ -21,6 +21,7 @@ from .conftest import FakeTransport
 from .pyharmonyng.conftest import load_frames
 
 ENTITY = "event.harmony_ultimate_button"
+HUB_ENTITY = "event.living_room_hub_button"
 
 
 @pytest.fixture(autouse=True)
@@ -119,6 +120,12 @@ async def test_command_sent_to_an_mqtt_device(
     await hass.async_block_till_done()
     assert hass.states.get(mqtt_device).attributes["event_type"] == "release"
     assert hass.states.get(ENTITY).state == STATE_UNKNOWN
+    released_at = hass.states.get(mqtt_device).state
+
+    # A held key's repeats are not events
+    fake_transport.push(command(MQTT_DEVICE, "PowerToggle", "hold", seq=202))
+    await hass.async_block_till_done()
+    assert hass.states.get(mqtt_device).state == released_at
 
 
 async def test_key_bound_to_an_mqtt_device(
@@ -142,27 +149,49 @@ async def test_key_bound_to_an_mqtt_device(
     assert hass.states.get(ENTITY).attributes["source"] == "remote_rf"
 
 
-async def test_events_without_an_entity(
+async def test_keys_from_no_remote(
     hass: HomeAssistant, mqtt_device: str, fake_transport: FakeTransport
 ) -> None:
-    """A Bluetooth remote key, an IR device's command and a held key fire nothing."""
+    """A Bluetooth remote key and a slotless button press reach the Hub's entity only."""
     fake_transport.push(command(MQTT_DEVICE, "Mute", seq=220, source="bt_remote"))
-    fake_transport.push(command("70321456", "PowerToggle", seq=221))
-    fake_transport.push(command(MQTT_DEVICE, "Mute", "hold", seq=222))
-    fake_transport.push({"type": "button", "button": "Menu", "action": "press", "seq": 223})
     await hass.async_block_till_done()
+    hub = hass.states.get(HUB_ENTITY)
+    assert hub.attributes["event_type"] == "press"
+    assert hub.attributes["source"] == "bt_remote"
+    assert hub.attributes["button"] == "Mute"
     assert hass.states.get(mqtt_device).state == STATE_UNKNOWN
     assert hass.states.get(ENTITY).state == STATE_UNKNOWN
 
+    # Posted without a slot or a source: the Hub calls it api; no MQTT-type device named
+    fake_transport.push({"type": "button", "button": "Menu", "action": "release", "seq": 221})
+    fake_transport.push(command("70321456", "PowerToggle", seq=222))
+    await hass.async_block_till_done()
+    hub = hass.states.get(HUB_ENTITY)
+    assert hub.attributes["source"] == "api"
+    assert hub.attributes["command"] == "PowerToggle"
+    assert hass.states.get(mqtt_device).state == STATE_UNKNOWN
+    fired_at = hub.state
+
+    # A held key fires nothing; a command sent to the MQTT-type device is not the Hub's
+    fake_transport.push(command(MQTT_DEVICE, "Mute", "hold", seq=223, source="bt_remote"))
+    fake_transport.push(command(MQTT_DEVICE, "Mute", seq=224))
+    await hass.async_block_till_done()
+    assert hass.states.get(HUB_ENTITY).state == fired_at
+    assert hass.states.get(mqtt_device).attributes["command"] == "Mute"
+
 
 async def test_one_entity_per_mqtt_device(hass: HomeAssistant, mqtt_device: str) -> None:
-    """IR and Bluetooth devices get no command event entity."""
+    """IR and Bluetooth devices get no command event entity; the Hub has its own."""
     entries = [
         entry
         for entry in er.async_get(hass).entities.values()
         if entry.domain == "event" and entry.platform == DOMAIN
     ]
-    assert sorted(entry.translation_key for entry in entries) == ["button", "commands"]
+    assert sorted(entry.translation_key for entry in entries) == [
+        "button",
+        "commands",
+        "hub_button",
+    ]
     assert hass.states.get(mqtt_device).attributes["friendly_name"].endswith("Commands")
 
 

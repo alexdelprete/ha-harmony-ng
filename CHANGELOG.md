@@ -18,7 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Button events without a remote slot no longer fire on the remote in slot 1. Commands sent to
   MQTT-type devices and Bluetooth remote keys appeared there as key presses, and a remote key
-  bound to an MQTT-type device fired twice. Refs #72.
+  bound to an MQTT-type device fired twice. Bluetooth remote keys, and button presses posted to
+  the Hub without a slot, now fire a new Button `event` entity on the Hub device: automations
+  that used the slot 1 remote's entity for them need that entity instead. Refs #72.
 
 ## [0.1.13] - 2026-12-03
 

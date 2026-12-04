@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 import logging
@@ -188,6 +188,7 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
         self._last_activity_id: str | None = None
         self._button_listeners: dict[int, list[ButtonListener]] = {}
         self._device_button_listeners: dict[str, list[ButtonListener]] = {}
+        self._hub_button_listeners: list[ButtonListener] = []
         self._ir_listeners: list[IrListener] = []
         self._discovery_checked = False
         self._ha_discovery: bool | None = None
@@ -408,20 +409,37 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
         return unsubscribe
 
     @callback
-    def _dispatch_button(self, button: RemoteButton) -> None:
-        """Hand a button event to the remote it came from, or to the device it was sent to.
+    def async_add_hub_button_listener(self, listener: ButtonListener) -> Callable[[], None]:
+        """Subscribe to the keys that come from no RF remote (a Bluetooth remote's, say)."""
+        self._hub_button_listeners.append(listener)
+
+        @callback
+        def unsubscribe() -> None:
+            self._hub_button_listeners.remove(listener)
+
+        return unsubscribe
+
+    @callback
+    def _dispatch_button(self, state: HubState, button: RemoteButton) -> None:
+        """Hand a button event to exactly one owner: a remote, an MQTT-type device or the Hub.
 
         A key of an RF remote names its slot. A command sent to an MQTT-type device names no
-        slot and has the source `api`; a key bound to such a device sends both events, so
-        each listener sees it once. Other events without a slot (a Bluetooth remote key) have
-        no entity.
+        slot and has the source `api`; a key bound to such a device sends both events, and
+        each owner sees its own. Every other event without a slot (a Bluetooth remote key, a
+        button press posted without a slot) belongs to the Hub.
         """
+        listeners: Sequence[ButtonListener]
         if button.slot > 0:
-            listeners = self._button_listeners.get(button.slot, ())
-        elif button.device_id is not None and button.source == SOURCE_DEVICE_COMMAND:
-            listeners = self._device_button_listeners.get(button.device_id, ())
+            listeners = self._button_listeners.get(button.slot, [])
+        elif (
+            button.source == SOURCE_DEVICE_COMMAND
+            and button.device_id is not None
+            and (device := state.inventory.device(button.device_id)) is not None
+            and device.mqtt
+        ):
+            listeners = self._device_button_listeners.get(button.device_id, [])
         else:
-            return
+            listeners = self._hub_button_listeners
         for listener in list(listeners):
             listener(button)
 
@@ -436,7 +454,7 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
         if isinstance(event, RfStatusEvent):
             self._migrate_remote_identities(state.rf, new_state.rf)
         if isinstance(event, ButtonEvent):
-            self._dispatch_button(event.button)
+            self._dispatch_button(state, event.button)
         if isinstance(event, IrReceivedEvent):
             for ir_listener in list(self._ir_listeners):
                 ir_listener(event.signal)
