@@ -3,10 +3,10 @@
 
 # Firmware specification for the Harmony NG Home Assistant integration
 
-Version 1.3, 2026-12-03 (1.2: 2026-11-29, 1.1: 2026-11-09, 1.0: 2026-11-06). Companion to the integration's
-architecture document (`docs/HA_INTEGRATION_ARCHITECTURE.md` in the ha-harmony-ng repository), which holds the
-reasoning and the measurements. This document holds only what the firmware must do, item by item, so that an
-implementer can work through it without the design discussion.
+Version 1.4, 2026-12-04 (1.3: 2026-12-03, 1.2: 2026-11-29, 1.1: 2026-11-09, 1.0: 2026-11-06). Companion to the
+integration's architecture document (`docs/HA_INTEGRATION_ARCHITECTURE.md` in the ha-harmony-ng repository), which
+holds the reasoning and the measurements. This document holds only what the firmware must do, item by item, so that
+an implementer can work through it without the design discussion.
 
 Version 1.1 records what was built. Where the implementation differs from version 1.0 the text
 says so ("As built"); section 9 lists what was added beyond it.
@@ -17,7 +17,10 @@ Version 1.3 records that the integration is WebSocket only from its release 0.1.
 contract is the API column. The Hub's MQTT layer (milestone 3) stays as built, for everyone who uses the Hub without the
 integration.
 
-**Status** (upstream `iranl/harmony-ng`, 2026-12-03):
+Version 1.4 records two more things the integration reads: the activity sleep timer (9.10, integration 0.1.15)
+and the button events without a slot (9.11, integration 0.1.14).
+
+**Status** (upstream `iranl/harmony-ng`, 2026-12-04):
 
 <!-- pyml disable md013 -->
 | Part | Upstream PR | State |
@@ -32,6 +35,7 @@ integration.
 | Update fields in the hub object, `update_state` event, `update_status` action, capability `update_state` (9.9) | #326 | merged |
 | Same-version repair reports `restarting`, `update_run`, state file written with a rename (9.9) | #328 | merged |
 | The integration is WebSocket only; the Hub keeps its MQTT layer for other consumers (section 1) | discussion #351 | decided 2026-12-03; integration 0.1.13 |
+| Activity sleep timer: `sleep_timer` in the snapshot, `sleep_timer` event (9.10) | #346 | merged |
 <!-- pyml enable md013 -->
 
 Everything above is in upstream main (#326 and #328 merged 2026-11-29); 9.9 marks what #328 added.
@@ -121,6 +125,8 @@ Everything in the table is specified in detail in the milestones.
 | Raw infrared capture | `POST /api/ir-capture`, `ir_received` event | `cmd` action `ir_capture`, `<base>/ir/received` | 1, 3 |
 | Firmware update check and install | `GET /api/update-status`, `POST /api/update-check`, `POST /api/update-apply` (exist) | `cmd` actions `update_check` and `update_apply` | 3 |
 | Firmware update state, pushed (as built, 9.9) | hub fields in `GET /api/status` and the snapshot, `update_state` event | retained `<base>/hub` | 9.9 |
+| Activity sleep timer (as built, 9.10) | snapshot `sleep_timer`, `sleep_timer` event | retained `<base>/sleep_timer` | 9.10 |
+| Commands sent to MQTT-type devices, keys from no RF remote (as built, 9.11) | `button` event without `slot` | `<base>/button` | 9.11 |
 | Authentication | PAT or Bearer on REST and on the WebSocket upgrade | broker credentials | 1 |
 | Liveness | server WebSocket ping every 30 s | LWT on `<base>/status` (exists) | 1 |
 | Discovery | mDNS `_harmony-ng._tcp` with TXT record | same record | 2 |
@@ -1207,11 +1213,47 @@ section lists what the integration reads.
    stray `idle` event between two states was possible before).
 <!-- pyml enable md018 -->
 
+### 9.10 Activity sleep timer (#346)
+
+The Hub powers off the running activity when the timer runs out (API.md 4.4a). One timer per Hub, in
+RAM only; it belongs to the activity that runs when it is set and is cancelled when that activity
+stops or another starts. What the integration reads (0.1.15, a Sleep timer sensor):
+
+1. The snapshot carries `sleep_timer`: the state of `GET /api/sleep-timer`, `{"active", "activity",
+   "minutes", "endsAt", "remainingS"}`, all but `active` null while no timer runs; `null` when the Hub
+   cannot report it. There is no capability flag: a snapshot without the key is firmware without the
+   timer.
+2. Every change is the event `sleep_timer` (API.md 10.13e), the same fields plus `reason`: `started`
+   (also a new deadline), `cancelled`, `activity_changed`, `warning` (once, 60 s before the end of a
+   timer longer than a minute) or `expired` (the power off follows). MQTT has it retained on
+   `<base>/sleep_timer`.
+3. The integration takes the end as the arrival time plus `remainingS`, so a Hub whose clock is not
+   set still gives the right time; `endsAt` only when `remainingS` is missing.
+
+### 9.11 Button events without a slot
+
+A `button` event names a `slot` only for a key of an RF remote. Without one (`<base>/button` on MQTT) it
+is one of:
+
+- a command the Hub sent to an MQTT-type device (`hw_action.c`): `source` `api`, `deviceId`, `command`,
+  for the press and the release of every send, from any origin (a remote key, an activity step, the web
+  UI, Home Assistant). A remote key bound to such a device sends this event as well as the
+  `remote_rf` one with the slot;
+- a key from no RF remote: a Bluetooth remote's (`source` `bt_remote`), or a `POST /api/button-press`
+  without `slot`.
+
+The integration (0.1.14) hands each event to one owner: a slot to that remote's event entity; `api`
+with a `deviceId` to the Commands event entity of that device when it is MQTT-type (decided in the order
+`hw_action.c` picks the sender: a combined device by `mqtt` among its transports; plugin, HTTP, HTTPS,
+TCP and Bluetooth devices never; otherwise `mqttEnabled`, "mqtt" in the type or manufacturer, or a
+non-empty `mqttTopic`), and to nobody otherwise; every other event without a slot to the Hub's Button
+event entity.
+
 ## Appendix A. Event payloads
 
 Reference shapes of the bus events as sent on the WebSocket and as MQTT payloads. `seq` and
 `ts` are added by the bus. `ir_received`, `ir_capture` and `mqtt_status` came with
-3.14 and section 5 as built, `update_state` with 9.9.
+3.14 and section 5 as built, `update_state` with 9.9, `sleep_timer` with 9.10.
 
 ```json
 {"type":"activity_state","activity":"123456","state":2,"stateName":"running","busy":false,"sending":false,"seq":1,"ts":0}
@@ -1224,6 +1266,8 @@ Reference shapes of the bus events as sent on the WebSocket and as MQTT payloads
 {"type":"ir_capture","ir_capture":true,"seq":8,"ts":0}
 {"type":"mqtt_status","enabled":true,"connected":true,"broker":"broker.example","port":1883,"baseTopic":"harmony/hub","haDiscovery":true,"seq":9,"ts":0}
 {"type":"update_state","updating":false,"update_state":"failed","update_run":"6f1c2b7e-0d4a-4c3e-9b52-1a8e7d3f0c61","update_error":"[-] Update refused: no valid release signature. Nothing was changed.","seq":10,"ts":0}
+{"type":"sleep_timer","active":true,"activity":"123456","minutes":30,"endsAt":1796031000,"remainingS":1800,"reason":"started","seq":11,"ts":0}
+{"type":"button","button":"PowerToggle","action":"press","source":"api","deviceId":"70321457","command":"PowerToggle","seq":12,"ts":0}
 ```
 
 `ir_received` reaches MQTT on `<base>/ir/received`; `ir_capture` republishes `<base>/hub` instead
