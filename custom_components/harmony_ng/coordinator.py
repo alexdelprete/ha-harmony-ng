@@ -69,6 +69,10 @@ type IrListener = Callable[[IrSignal], None]
 DEFAULT_REMOTE_NAME = "Harmony remote"
 BT_HOST_UNIQUE_ID_INFIX = "_bt_host_"
 COMMAND_UNIQUE_ID_INFIX = "_command_"
+# The button event entity of an MQTT-type device
+DEVICE_EVENT_UNIQUE_ID_SUFFIX = "_commands"
+# The source the Hub gives a command it sent to an MQTT-type device (hw_action.c)
+SOURCE_DEVICE_COMMAND = "api"
 
 
 def remote_device_name(rf: RfStatus, slot: int) -> str:
@@ -183,6 +187,7 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
         self._state: HubState | None = None
         self._last_activity_id: str | None = None
         self._button_listeners: dict[int, list[ButtonListener]] = {}
+        self._device_button_listeners: dict[str, list[ButtonListener]] = {}
         self._ir_listeners: list[IrListener] = []
         self._discovery_checked = False
         self._ha_discovery: bool | None = None
@@ -344,6 +349,10 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
         """Return the unique id of a configured device's command button."""
         return f"{self.child_identifier(device_id)}{COMMAND_UNIQUE_ID_INFIX}{command}"
 
+    def device_event_unique_id(self, device_id: str) -> str:
+        """Return the unique id of an MQTT-type device's button event entity."""
+        return f"{self.child_identifier(device_id)}{DEVICE_EVENT_UNIQUE_ID_SUFFIX}"
+
     def child_device_info(self, device_id: str) -> ChildDeviceInfo:
         """Return the child device info of a configured IR or Bluetooth device."""
         hub = dr.async_get(self.hass).async_get_device_by_identifier(
@@ -384,6 +393,38 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
 
         return unsubscribe
 
+    @callback
+    def async_add_device_button_listener(
+        self, device_id: str, listener: ButtonListener
+    ) -> Callable[[], None]:
+        """Subscribe to the commands the Hub sends to one MQTT-type device."""
+        listeners = self._device_button_listeners.setdefault(device_id, [])
+        listeners.append(listener)
+
+        @callback
+        def unsubscribe() -> None:
+            listeners.remove(listener)
+
+        return unsubscribe
+
+    @callback
+    def _dispatch_button(self, button: RemoteButton) -> None:
+        """Hand a button event to the remote it came from, or to the device it was sent to.
+
+        A key of an RF remote names its slot. A command sent to an MQTT-type device names no
+        slot and has the source `api`; a key bound to such a device sends both events, so
+        each listener sees it once. Other events without a slot (a Bluetooth remote key) have
+        no entity.
+        """
+        if button.slot > 0:
+            listeners = self._button_listeners.get(button.slot, ())
+        elif button.device_id is not None and button.source == SOURCE_DEVICE_COMMAND:
+            listeners = self._device_button_listeners.get(button.device_id, ())
+        else:
+            return
+        for listener in list(listeners):
+            listener(button)
+
     # Transport callbacks
 
     @callback
@@ -395,8 +436,7 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
         if isinstance(event, RfStatusEvent):
             self._migrate_remote_identities(state.rf, new_state.rf)
         if isinstance(event, ButtonEvent):
-            for listener in list(self._button_listeners.get(event.button.slot, ())):
-                listener(event.button)
+            self._dispatch_button(event.button)
         if isinstance(event, IrReceivedEvent):
             for ir_listener in list(self._ir_listeners):
                 ir_listener(event.signal)
@@ -690,6 +730,15 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
                 },
                 infix=COMMAND_UNIQUE_ID_INFIX,
             )
+            self._remove_stale_entities(
+                Platform.EVENT,
+                f"{self.hub_id}:{DEVICE_IDENTIFIER_PREFIX}:",
+                {
+                    self.device_event_unique_id(device.id)
+                    for device in new.inventory.devices
+                    if device.mqtt
+                },
+            )
 
     def _remove_stale_devices(self, state: HubState, *, remotes: bool, children: bool) -> None:
         device_registry = dr.async_get(self.hass)
@@ -794,8 +843,8 @@ def _host_keys(state: HubState) -> set[str]:
     return {host.bdaddr.casefold() for host in state.bt.hosts if host.bdaddr}
 
 
-def _inventory_keys(state: HubState) -> set[tuple[str, tuple[str, ...]]]:
-    return {(device.id, tuple(device.commands)) for device in state.inventory.devices}
+def _inventory_keys(state: HubState) -> set[tuple[str, tuple[str, ...], bool]]:
+    return {(device.id, tuple(device.commands), device.mqtt) for device in state.inventory.devices}
 
 
 def _own_identifiers(device: dr.DeviceEntry | dr.ChildDeviceEntry) -> set[str]:

@@ -46,6 +46,9 @@
     "event": {
       "button": {
         "default": "mdi:remote"
+      },
+      "commands": {
+        "default": "mdi:gesture-tap-button"
       }
     },
     "infrared": {

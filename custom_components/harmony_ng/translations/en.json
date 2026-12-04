@@ -149,6 +149,17 @@
             }
           }
         }
+      },
+      "commands": {
+        "name": "Commands",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "press": "Press",
+              "release": "Release"
+            }
+          }
+        }
       }
     },
     "infrared": {

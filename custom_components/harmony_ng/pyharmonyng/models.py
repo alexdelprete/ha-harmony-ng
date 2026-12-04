@@ -328,6 +328,27 @@ class Activity:
         )
 
 
+def _is_mqtt_device(data: JsonDict) -> bool:
+    """Return whether the Hub sends this device's commands over MQTT, as its firmware decides.
+
+    `mqttEnabled` set (true, a positive number, "1" or "true"), or "mqtt" in the device type or
+    manufacturer (`hw_action.c`), or `mqtt` among the transports of a combined device.
+    """
+    enabled = data.get("mqttEnabled")
+    if enabled is True or (
+        isinstance(enabled, int | float) and not isinstance(enabled, bool) and enabled > 0
+    ):
+        return True
+    if isinstance(enabled, str) and enabled.strip().casefold() in ("1", "true"):
+        return True
+    if any("mqtt" in _str(data, key).casefold() for key in ("type", "manufacturer")):
+        return True
+    return any(
+        isinstance(transport, str) and transport.casefold() == "mqtt"
+        for transport in _list(data, "transports")
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class Device:
     """A configured device with the names of its commands."""
@@ -339,6 +360,9 @@ class Device:
     model: str
     control_port: int
     commands: tuple[str, ...]
+    mqtt: bool = False
+    """An MQTT-type device: the Hub sends its commands as MQTT messages and reports each one
+    as a `button` event without a slot."""
 
     @classmethod
     def from_json(cls, data: JsonDict) -> Self:
@@ -359,6 +383,7 @@ class Device:
             model=_str(data, "model"),
             control_port=_int(data, "controlPort", "control_port"),
             commands=names,
+            mqtt=_is_mqtt_device(data),
         )
 
     def has_command(self, command: str) -> bool:
@@ -563,7 +588,10 @@ class BtStatus:
 
 @dataclass(frozen=True, slots=True)
 class RemoteButton:
-    """A physical key pressed or released on an RF remote."""
+    """A `button` event: a key on an RF remote, or a command the Hub sent to an MQTT-type device.
+
+    `slot` is the RF remote's slot, 0 when the event names none.
+    """
 
     slot: int
     button: str
@@ -576,7 +604,9 @@ class RemoteButton:
     def from_json(cls, data: JsonDict) -> Self:
         """Build from a `button` event."""
         return cls(
-            slot=_int(data, "slot", default=1),
+            # No slot: not a key of an RF remote (a command sent to an MQTT-type device, a
+            # Bluetooth remote key); 0, never another remote's slot
+            slot=_int(data, "slot"),
             button=_str(data, "button", "command"),
             action=_str(data, "action", default="press"),
             device_id=_opt_str(data, "deviceId", "device_id"),
