@@ -7,20 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.14] - 2026-12-04
+
 ### Added
 
 - A Commands `event` entity for each MQTT-type ("virtual") device, which fires on every command
   the Hub sends to that device: from a remote key, an activity step, the Hub's web UI or Home
-  Assistant. Automations can now act on those commands. Reported in
+  Assistant. Automations can now act on those commands. Reported by @PlastikSchmelzer in
   [harmony-ng issue 364](https://github.com/iranl/harmony-ng/issues/364); Refs #72.
+- A Button `event` entity on the Hub device for keys that come from no RF remote: a Bluetooth
+  remote's keys, and button presses posted to the Hub without a slot or a device.
 
 ### Fixed
 
 - Button events without a remote slot no longer fire on the remote in slot 1. Commands sent to
   MQTT-type devices and Bluetooth remote keys appeared there as key presses, and a remote key
-  bound to an MQTT-type device fired twice. Bluetooth remote keys, and button presses posted to
-  the Hub without a slot or a device, now fire a new Button `event` entity on the Hub device: automations
-  that used the slot 1 remote's entity for them need that entity instead. Refs #72.
+  bound to an MQTT-type device fired twice. Automations that used the slot 1 remote's entity for
+  Bluetooth remote keys need the Hub's Button entity instead. Refs #72.
 
 ## [0.1.13] - 2026-12-03
 
@@ -287,7 +290,8 @@ event bus (`api_version` 2 or newer). Requires Home Assistant 2026.11.0 or newer
 - Harmony NG brand images served by the integration.
 - Quality scale `platinum`: every Bronze to Platinum rule done or exempt.
 
-[Unreleased]: https://github.com/alexdelprete/ha-harmony-ng/compare/v0.1.13...HEAD
+[Unreleased]: https://github.com/alexdelprete/ha-harmony-ng/compare/v0.1.14...HEAD
+[0.1.14]: https://github.com/alexdelprete/ha-harmony-ng/compare/v0.1.13...v0.1.14
 [0.1.13]: https://github.com/alexdelprete/ha-harmony-ng/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/alexdelprete/ha-harmony-ng/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/alexdelprete/ha-harmony-ng/compare/v0.1.10...v0.1.11
