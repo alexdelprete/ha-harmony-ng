@@ -471,11 +471,14 @@ earlier failure when the request returns), `idle` ends it once a restart was see
 lost and back) or the version changed. Before #328 a same-version repair showed no `restarting` (the firmware reported
 it only for a newer target), and an `update.sh` from an older release shows a short `idle` before `failed`, so `idle`
 alone is not the end. Without a change for 30 s (a retry that failed the same way pushes nothing), the state as it is
-counts. With `update_run` (#328, 0.1.16) the integration notes the run the Hub reports before it asks for the install:
-a `failed` state of another run is this install's end at once, also when it repeats the last error, and a `failed` of
-the run before never is, nor is it reported as this install's failure. An install that was refused as busy follows
-whatever run the Hub reports. The read-only `update_status` action is not used: it is admin only, while the pushed
-fields reach every role.
+counts. With `update_run` (#328, 0.1.16) the integration notes the run the Hub reports before it asks for the install
+and the runs it sees running or restarting after that: a `failed` state of a new run seen running ends the install at
+once, also when it repeats the last error. The install request's answer carries no run id, so a new run never seen
+running (another client's, or this one failing within a second) and the run before are decided at the settle time by
+one `GET /api/update-status`: running goes on, anything else ends the follow, and a failure counts only when it is not
+the run before. An install that was refused as busy follows whatever run the Hub reports. The result is taken when the
+follow ends, before the release check that follows it. The read-only `update_status` action is not used: it is admin
+only, while the pushed fields reach every role.
 
 `parallel_updates`: 0 on sensor, binary_sensor and event; 1 on remote, select, button and
 infrared, because the Hub serialises commands and a 409 would otherwise surface as an error.

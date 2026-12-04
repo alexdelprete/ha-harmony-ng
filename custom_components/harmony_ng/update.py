@@ -102,6 +102,8 @@ class HarmonyNgFirmwareUpdate(HarmonyNgEntity, UpdateEntity):
         # earlier run is told from one of this run (firmware with update_run, #328)
         self._own_run = False
         self._run_before: str | None = None
+        # The runs seen running or restarting since the follow started
+        self._active_runs: set[str] = set()
 
     @property
     def should_poll(self) -> bool:
@@ -327,8 +329,7 @@ class HarmonyNgFirmwareUpdate(HarmonyNgEntity, UpdateEntity):
             self._own_run = False
         except HarmonyNgError as err:
             raise hub_error(err) from err
-        await self._async_follow_to_the_end()
-        if (error := self._failure()) is not None:
+        if (error := await self._async_follow_to_the_end()) is not None:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="update_failed",
@@ -345,37 +346,55 @@ class HarmonyNgFirmwareUpdate(HarmonyNgEntity, UpdateEntity):
         """Return whether a state belongs to a run before the install started here."""
         return self._own_run and run is not None and run == self._run_before
 
-    def _this_run(self, run: str | None) -> bool:
-        """Return whether a state belongs to the install started here, by its update_run."""
-        return self._own_run and run is not None and run != self._run_before
+    def _seen_this_run(self, run: str | None) -> bool:
+        """Return whether a state belongs to this install's run, seen running since the click.
 
-    def _failure(self) -> str | None:
-        """Return why the last update failed, None when it did not (or an earlier run did)."""
-        hub = self.state_data.hub
-        if self._pushed_state is UpdateState.FAILED and not self._earlier_run(hub.update_run):
-            return hub.update_error or "the Hub reports no error line"
-        status = self._status
-        if (
-            status is not None
-            and status.state is UpdateState.FAILED
-            and not self._earlier_run(status.run)
-        ):
-            return status.error or status.message
-        return None
+        The install request's answer carries no run id, so a run another client started
+        and that failed just before the click could pass for this one until it is seen
+        running after the click.
+        """
+        return (
+            self._own_run
+            and run is not None
+            and run != self._run_before
+            and run in self._active_runs
+        )
 
-    async def _async_follow_to_the_end(self) -> None:
-        """Follow the running update, then check: fresh versions and the result."""
+    def _pushed_error(self) -> str:
+        return self.state_data.hub.update_error or "the Hub reports no error line"
+
+    def _status_failure(self, status: UpdateStatus | None) -> str | None:
+        """Return the failure a read state reports, unless it is the run before this install."""
+        if status is None or status.state is not UpdateState.FAILED:
+            return None
+        if self._earlier_run(status.run):
+            return None
+        return status.error or status.message
+
+    async def _async_follow_to_the_end(self) -> str | None:
+        """Follow the running update, then check: fresh versions; return why it failed.
+
+        The result is taken when the follow ends, before the check, so a run another
+        client starts during the check is not this one's.
+        """
         self._installing = True
-        self._seen_active = self._seen_restart = False
+        pushed = self._pushed_state
+        # An update already running when the follow starts (busy, or started elsewhere)
+        self._seen_active = pushed in (UpdateState.RUNNING, UpdateState.RESTARTING)
+        self._seen_restart = pushed is UpdateState.RESTARTING
+        self._active_runs = set()
+        if self._seen_active and (run := self.state_data.hub.update_run) is not None:
+            self._active_runs.add(run)
         self.async_write_ha_state()
         try:
-            if self._pushed_state is not None:
-                await self._async_follow_by_push()
+            if pushed is not None:
+                failure = await self._async_follow_by_push()
             else:
-                await self._async_follow_update()
+                failure = await self._async_follow_update()
         finally:
             self._installing = False
         await self.async_update()
+        return failure
 
     async def _async_follow_running(self) -> None:
         if self._installing:
@@ -385,18 +404,18 @@ class HarmonyNgFirmwareUpdate(HarmonyNgEntity, UpdateEntity):
         await self._async_follow_to_the_end()
         self.async_write_ha_state()
 
-    async def _async_follow_by_push(self) -> None:
-        """Return once the pushed update state shows the end, or after the time it may take.
+    async def _async_follow_by_push(self) -> str | None:
+        """Follow the pushed update state to the end; return why it failed, None if it did not.
 
-        A good update goes running, restarting, then the new daemon starts at idle; a
-        repair of the same version shows no restarting (the old daemon reports idle,
-        then restarts). A failed one goes running, failed. When the install request
-        returns, the hub object may still hold a failed state from an earlier run, and
-        an update.sh from an older release shows a short idle before failed: so failed
-        counts once the update was seen running, and idle once a restart was seen
-        (restarting, or the Hub gone and back) or the version changed. With update_run
-        (#328) a failed state of this install's run ends it at once, and one of the run
-        before it never does.
+        A good update goes running, restarting, then the new daemon starts at idle. A
+        failed one goes running, failed. When the install request returns, the hub
+        object may still hold a failed state from an earlier run, and an update.sh from
+        an older release shows a short idle before failed: so failed counts once the
+        update was seen running, and idle once a restart was seen (restarting, or the
+        Hub gone and back) or the version changed. With update_run (#328) failed counts
+        at once for this install's run once it was seen running. What is still open
+        after the settle time (a failed run never seen running, or the run before) is
+        decided by one read of the Hub's update state over REST.
         """
         started = time.monotonic()
         version = self.installed_version
@@ -405,25 +424,51 @@ class HarmonyNgFirmwareUpdate(HarmonyNgEntity, UpdateEntity):
             if self.available:
                 settled = elapsed >= SETTLE_TIME
                 run = self.state_data.hub.update_run
-                if pushed is UpdateState.FAILED and (
-                    self._this_run(run)
-                    or (not self._earlier_run(run) and (self._seen_active or settled))
-                ):
-                    return
+                if pushed is UpdateState.FAILED:
+                    if self._seen_this_run(run):
+                        return self._pushed_error()
+                    if (not self._own_run or run is None) and (self._seen_active or settled):
+                        # Followed, not started here, or firmware without update_run
+                        return self._pushed_error()
+                    if settled:
+                        decided, failure = await self._async_read_the_end()
+                        if decided:
+                            return failure
                 if pushed is UpdateState.IDLE and (
                     self._seen_restart
                     or self.installed_version != version
                     or (settled and not self._seen_active)
                 ):
-                    return
+                    return None
             self._hub_changed.clear()
             with contextlib.suppress(TimeoutError):
                 async with asyncio.timeout(min(POLL_INTERVAL, INSTALL_TIMEOUT - elapsed)):
                     await self._hub_changed.wait()
         _LOGGER.warning("The Hub's update did not end within %s s", INSTALL_TIMEOUT)
+        return None
 
-    async def _async_follow_update(self) -> None:
-        """Read the update state over REST until the update ended, or the time it may take."""
+    async def _async_read_the_end(self) -> tuple[bool, str | None]:
+        """Read the update state over REST when the pushed one does not tell.
+
+        Returns whether the update has ended, and why it failed.
+        """
+        try:
+            status = await self.coordinator.transport.update_status()
+        except HarmonyNgError:
+            # Unreadable: keep following, the push or the next read will tell
+            return False, None
+        self._set_status(status)
+        if status.updating:
+            if status.run is not None:
+                self._active_runs.add(status.run)
+            self._seen_active = True
+            return False, None
+        if self._earlier_run(status.run):
+            _LOGGER.warning("The Hub still reports the update before this install; none started")
+        return True, self._status_failure(status)
+
+    async def _async_follow_update(self) -> str | None:
+        """Read the update state over REST until the update ended; return why it failed."""
         transport = self.coordinator.transport
         started = time.monotonic()
         seen_active = False
@@ -437,16 +482,12 @@ class HarmonyNgFirmwareUpdate(HarmonyNgEntity, UpdateEntity):
                 continue
             self._set_status(status)
             self.async_write_ha_state()
-            if status.state is UpdateState.FAILED and self._this_run(status.run):
-                return
             if status.updating:
                 seen_active = True
-            elif self._earlier_run(status.run):
-                # Still the run before this install: its end is not this one's
-                continue
             elif seen_active or time.monotonic() - started >= SETTLE_TIME:
-                return
+                return self._status_failure(status)
         _LOGGER.warning("The Hub's update did not end within %s s", INSTALL_TIMEOUT)
+        return None
 
     @callback
     def _handle_coordinator_update(self) -> None:
@@ -461,6 +502,8 @@ class HarmonyNgFirmwareUpdate(HarmonyNgEntity, UpdateEntity):
                 self._seen_restart = True
             if updating or not available:
                 self._seen_active = True
+            if updating and (run := self.state_data.hub.update_run) is not None:
+                self._active_runs.add(run)
             self._hub_changed.set()
             self._pushed_updating = updating
             super()._handle_coordinator_update()

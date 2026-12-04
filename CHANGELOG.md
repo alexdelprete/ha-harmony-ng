@@ -10,10 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Firmware updates on a Hub that reports `update_run` (harmony-ng with upstream pull request
-  328): the update entity tells the install it started from the run before it. A failed install
-  is reported at once, also when it fails with the same error as the previous attempt (that
-  used to take 30 seconds), and a failure left from an earlier attempt is never reported as
-  this install's.
+  328): the update entity tells the install it started from earlier runs. A failure left from an
+  earlier attempt, or from another client's attempt, is never reported as this install's; this
+  install's failure is reported as soon as its run, seen running, fails. When the pushed state
+  does not tell after 30 seconds, one read of the Hub's update state decides, so an install
+  never waits the full 10 minutes for nothing. The result is taken when the follow ends, so an
+  update another client starts right after it is not mixed in.
 
 ## [0.1.15] - 2026-12-04
 
