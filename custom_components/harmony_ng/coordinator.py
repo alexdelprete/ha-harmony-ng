@@ -421,22 +421,23 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
 
     @callback
     def _dispatch_button(self, state: HubState, button: RemoteButton) -> None:
-        """Hand a button event to exactly one owner: a remote, an MQTT-type device or the Hub.
+        """Hand a button event to at most one owner: a remote, an MQTT-type device or the Hub.
 
-        A key of an RF remote names its slot. A command sent to an MQTT-type device names no
-        slot and has the source `api`; a key bound to such a device sends both events, and
-        each owner sees its own. Every other event without a slot (a Bluetooth remote key, a
-        button press posted without a slot) belongs to the Hub.
+        A key of an RF remote names its slot. A command the Hub sent to a device names no slot,
+        has the source `api` and names the device: it goes to the device's entity when the
+        inventory marks the device MQTT-type, and nowhere else (a device made MQTT-type on the
+        Hub gets its entity with the next inventory, before which nothing could take it). A
+        key bound to such a device sends both events, and each owner sees its own. Every other
+        event without a slot is a key that comes from no RF remote (a Bluetooth remote's, a
+        button press posted without a slot) and belongs to the Hub.
         """
         listeners: Sequence[ButtonListener]
         if button.slot > 0:
             listeners = self._button_listeners.get(button.slot, [])
-        elif (
-            button.source == SOURCE_DEVICE_COMMAND
-            and button.device_id is not None
-            and (device := state.inventory.device(button.device_id)) is not None
-            and device.mqtt
-        ):
+        elif button.source == SOURCE_DEVICE_COMMAND and button.device_id is not None:
+            device = state.inventory.device(button.device_id)
+            if device is None or not device.mqtt:
+                return
             listeners = self._device_button_listeners.get(button.device_id, [])
         else:
             listeners = self._hub_button_listeners

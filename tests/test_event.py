@@ -152,7 +152,7 @@ async def test_key_bound_to_an_mqtt_device(
 async def test_keys_from_no_remote(
     hass: HomeAssistant, mqtt_device: str, fake_transport: FakeTransport
 ) -> None:
-    """A Bluetooth remote key and a slotless button press reach the Hub's entity only."""
+    """Keys from no RF remote reach the Hub's entity only; commands to devices never do."""
     fake_transport.push(command(MQTT_DEVICE, "Mute", seq=220, source="bt_remote"))
     await hass.async_block_till_done()
     hub = hass.states.get(HUB_ENTITY)
@@ -162,22 +162,28 @@ async def test_keys_from_no_remote(
     assert hass.states.get(mqtt_device).state == STATE_UNKNOWN
     assert hass.states.get(ENTITY).state == STATE_UNKNOWN
 
-    # Posted without a slot or a source: the Hub calls it api; no MQTT-type device named
-    fake_transport.push({"type": "button", "button": "Menu", "action": "release", "seq": 221})
-    fake_transport.push(command("70321456", "PowerToggle", seq=222))
+    # Posted without a slot, a source or a device: the Hub calls it api, and it is a key
+    fake_transport.push(
+        {"type": "button", "button": "Menu", "action": "release", "source": "api", "seq": 221}
+    )
     await hass.async_block_till_done()
     hub = hass.states.get(HUB_ENTITY)
+    assert hub.attributes["event_type"] == "release"
     assert hub.attributes["source"] == "api"
-    assert hub.attributes["command"] == "PowerToggle"
-    assert hass.states.get(mqtt_device).state == STATE_UNKNOWN
+    assert hub.attributes["button"] == "Menu"
     fired_at = hub.state
 
-    # A held key fires nothing; a command sent to the MQTT-type device is not the Hub's
-    fake_transport.push(command(MQTT_DEVICE, "Mute", "hold", seq=223, source="bt_remote"))
-    fake_transport.push(command(MQTT_DEVICE, "Mute", seq=224))
+    # A command to a device is never the Hub's: to the MQTT-type device's entity, and
+    # nowhere for a device the inventory does not mark MQTT-type (one made MQTT-type on the
+    # Hub gets its entity with the next inventory); a held key fires nothing
+    fake_transport.push(command("70321456", "PowerToggle", seq=222))
+    fake_transport.push(command("unknown", "PowerToggle", seq=223))
+    fake_transport.push(command(MQTT_DEVICE, "Mute", "hold", seq=224, source="bt_remote"))
+    fake_transport.push(command(MQTT_DEVICE, "Mute", seq=225))
     await hass.async_block_till_done()
     assert hass.states.get(HUB_ENTITY).state == fired_at
     assert hass.states.get(mqtt_device).attributes["command"] == "Mute"
+    assert hass.states.get(ENTITY).state == STATE_UNKNOWN
 
 
 async def test_one_entity_per_mqtt_device(hass: HomeAssistant, mqtt_device: str) -> None:
