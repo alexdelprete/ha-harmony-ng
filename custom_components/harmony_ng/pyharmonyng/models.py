@@ -329,24 +329,37 @@ class Activity:
 
 
 def _is_mqtt_device(data: JsonDict) -> bool:
-    """Return whether the Hub sends this device's commands over MQTT, as its firmware decides.
+    """Return whether the Hub sends this device's commands over MQTT, as `hw_action.c` decides.
 
-    `mqttEnabled` set (true, a positive number, "1" or "true"), or "mqtt" in the device type or
-    manufacturer (`hw_action.c`), or `mqtt` among the transports of a combined device.
+    A combined device: `mqtt` among its transports (each command names its own). Otherwise a
+    plugin, HTTP, HTTPS, TCP or Bluetooth device goes through its own branch first, whatever
+    else it carries. Any other device is MQTT-type with `mqttEnabled` set (true, a number
+    whose integer part is positive, "1" or "true"), "mqtt" in its type or manufacturer, or a
+    non-empty `mqttTopic`.
     """
+    device_type = _str(data, "type").casefold()
+    if device_type == "combined":
+        return any(
+            isinstance(transport, str) and transport.casefold() == "mqtt"
+            for transport in _list(data, "transports")
+        )
+    if (
+        _str(data, "plugin")
+        or device_type.startswith("plugin:")
+        or device_type in ("http", "https", "tcp", "bt")
+        or "bluetooth" in device_type
+    ):
+        return False
     enabled = data.get("mqttEnabled")
     if enabled is True or (
-        isinstance(enabled, int | float) and not isinstance(enabled, bool) and enabled > 0
+        isinstance(enabled, int | float) and not isinstance(enabled, bool) and int(enabled) > 0
     ):
         return True
-    if isinstance(enabled, str) and enabled.strip().casefold() in ("1", "true"):
+    if isinstance(enabled, str) and (enabled == "1" or enabled.casefold() == "true"):
         return True
-    if any("mqtt" in _str(data, key).casefold() for key in ("type", "manufacturer")):
+    if "mqtt" in device_type or "mqtt" in _str(data, "manufacturer").casefold():
         return True
-    return any(
-        isinstance(transport, str) and transport.casefold() == "mqtt"
-        for transport in _list(data, "transports")
-    )
+    return bool(_str(data, "mqttTopic"))
 
 
 @dataclass(frozen=True, slots=True)
