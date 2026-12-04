@@ -40,6 +40,7 @@ def client() -> Generator[MagicMock]:
             "push_config",
             "activity_help",
             "activity_help_answer",
+            "set_sleep_timer",
         ):
             setattr(instance, name, AsyncMock())
         instance.get_status.return_value = HubStatus.from_json(load_json("status"))
@@ -136,11 +137,13 @@ async def test_rest_fallback_when_socket_is_down(client: MagicMock, listener: Ma
     await transport.start_activity("1")
     await transport.power_off()
     await transport.cancel_activity()
+    await transport.set_sleep_timer(30)
     await transport.send_command("d", "c", CommandAction.TAP, 2)
     await transport.bt_key("K", KeyAction.DOWN, "AA")
     client.start_activity.assert_awaited_once_with("1")
     client.power_off.assert_awaited_once()
     client.cancel_activity.assert_awaited_once()
+    client.set_sleep_timer.assert_awaited_once_with(30)
     client.send_command.assert_awaited_once_with("d", "c", repeats=2)
     client.bt_key.assert_awaited_once_with("K", action=KeyAction.DOWN, target="AA")
     with pytest.raises(HarmonyNgConnectionError):

@@ -335,6 +335,20 @@
         }
       }
     },
+    "sleep_timer": {
+      "name": "Set sleep timer",
+      "description": "Powers the running activity off after the given minutes, as the remote's Sleep Timer does. A new value moves the end of a running timer; 0 cancels it.",
+      "fields": {
+        "device_id": {
+          "name": "Hub",
+          "description": "The Hub whose activity the timer powers off."
+        },
+        "minutes": {
+          "name": "Minutes",
+          "description": "1 to 240 minutes; 0 cancels the timer."
+        }
+      }
+    },
     "sync": {
       "name": "Sync remotes",
       "description": "Pushes the Hub's configuration to the paired remotes."
@@ -388,6 +402,12 @@
     },
     "update_failed": {
       "message": "The firmware update failed: {error}"
+    },
+    "sleep_timer_no_activity": {
+      "message": "No activity is running, or it is being stopped: the sleep timer needs a running activity."
+    },
+    "sleep_timer_unsupported": {
+      "message": "The Hub's firmware has no sleep timer. Update harmony-ng on the Hub."
     }
   },
   "issues": {

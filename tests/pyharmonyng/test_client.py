@@ -255,3 +255,18 @@ async def test_update_check_outlives_the_request_timeout(
     assert (await client.update_check()).update_available
     with pytest.raises(HarmonyNgConnectionError):
         await client.update_apply()
+
+
+async def test_sleep_timer(client: HarmonyNgClient, hub: FakeHub) -> None:
+    """POST /api/sleep-timer with the minutes; the reply is the timer's state."""
+    hub.responses["/api/sleep-timer"] = (
+        200,
+        {"active": True, "activity": "1", "minutes": 30, "endsAt": 1796031000, "remainingS": 1800},
+    )
+    timer = await client.set_sleep_timer(30)
+    assert hub.requests[-1] == ("POST", "/api/sleep-timer", {"minutes": 30})
+    assert (timer.active, timer.minutes, timer.remaining_s) == (True, 30, 1800)
+
+    hub.responses["/api/sleep-timer"] = (409, {"ok": False, "error": "no activity is running"})
+    with pytest.raises(HarmonyNgBusyError, match="no activity is running"):
+        await client.set_sleep_timer(30)

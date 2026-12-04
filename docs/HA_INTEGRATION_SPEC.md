@@ -502,6 +502,7 @@ selector resolving to one Hub entry, raising `ServiceValidationError` for a bad 
 | `harmony_ng.activity_help` | none | returns the Help result as response data (devices and the question asked) |
 | `harmony_ng.activity_help_answer` | `device`, `on` | answers one device of the last Help |
 | `harmony_ng.activity_cancel` | none | cancel |
+| `harmony_ng.sleep_timer` | `minutes` (0 to 240) | `POST /api/sleep-timer`: starts the timer for the running activity or moves its end, `0` cancels it; `ServiceValidationError` when the firmware has no timer (`sleep_timer_unsupported`) or the Hub answers `409`, no activity running (`sleep_timer_no_activity`) (0.1.16) |
 
 <!-- pyml enable md013 -->
 

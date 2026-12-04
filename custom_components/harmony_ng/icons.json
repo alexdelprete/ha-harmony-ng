@@ -126,6 +126,9 @@
     },
     "sync": {
       "service": "mdi:sync"
+    },
+    "sleep_timer": {
+      "service": "mdi:timer-sand"
     }
   }
 }
