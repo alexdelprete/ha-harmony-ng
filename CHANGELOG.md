@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.16] - 2026-12-05
+
 ### Added
 
 - The `harmony_ng.sleep_timer` action: powers the running activity off after the given minutes
@@ -315,7 +317,8 @@ event bus (`api_version` 2 or newer). Requires Home Assistant 2026.11.0 or newer
 - Harmony NG brand images served by the integration.
 - Quality scale `platinum`: every Bronze to Platinum rule done or exempt.
 
-[Unreleased]: https://github.com/alexdelprete/ha-harmony-ng/compare/v0.1.15...HEAD
+[Unreleased]: https://github.com/alexdelprete/ha-harmony-ng/compare/v0.1.16...HEAD
+[0.1.16]: https://github.com/alexdelprete/ha-harmony-ng/compare/v0.1.15...v0.1.16
 [0.1.15]: https://github.com/alexdelprete/ha-harmony-ng/compare/v0.1.14...v0.1.15
 [0.1.14]: https://github.com/alexdelprete/ha-harmony-ng/compare/v0.1.13...v0.1.14
 [0.1.13]: https://github.com/alexdelprete/ha-harmony-ng/compare/v0.1.12...v0.1.13
