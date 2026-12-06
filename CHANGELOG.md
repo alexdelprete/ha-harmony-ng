@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The options open on a menu: the remote settings, and Export to Harmony-NG. Saving the
   settings keeps the export.
+- A remote that reports its unit id for the first time is re-keyed in place: it keeps its
+  device and entities, and the entry no longer reloads (Harmony-NG roadmap 4.8).
 
 ## [0.1.16] - 2026-12-05
 

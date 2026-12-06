@@ -69,6 +69,7 @@ REFETCH_COOLDOWN = 2.0
 type ButtonListener = Callable[[RemoteButton], None]
 type IrListener = Callable[[IrSignal], None]
 type ConnectListener = Callable[[], None]
+type RekeyListener = Callable[[str, str], None]
 
 
 DEFAULT_REMOTE_NAME = "Harmony remote"
@@ -202,10 +203,10 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
         self._hub_button_listeners: list[ButtonListener] = []
         self._ir_listeners: list[IrListener] = []
         self._connect_listeners: list[ConnectListener] = []
+        self._rekey_listeners: list[RekeyListener] = []
         self._discovery_checked = False
         self._ha_discovery: bool | None = None
         self._inventory_loaded = False
-        self.reload_pending = False
         transport.set_callbacks(
             on_event=self._handle_event,
             on_connection=self._handle_connection,
@@ -310,8 +311,12 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
         return f"http://{host}:{port}" if host else None
 
     def remote_identifier(self, slot: int) -> str:
-        """Return the identifier of the remote in a slot: its unit id, else hub id and slot."""
-        state = self.data or self._state
+        """Return the identifier of the remote in a slot: its unit id, else hub id and slot.
+
+        Read from the newest state, which leads `data` while an update is being applied:
+        a remote re-keyed in that update is already known by its unit id.
+        """
+        state = self._state or self.data
         rf_slot = state.slot(slot) if state else None
         if rf_slot is not None and rf_slot.remote_id:
             return rf_slot.remote_id
@@ -478,8 +483,6 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
         if state is None:
             return
         new_state = self._apply_event(state, event)
-        if isinstance(event, RfStatusEvent):
-            self._migrate_remote_identities(state.rf, new_state.rf)
         if isinstance(event, ButtonEvent):
             self._dispatch_button(state, event.button)
         if isinstance(event, IrReceivedEvent):
@@ -510,7 +513,6 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
         new_state = self._state_from_snapshot(snapshot, activities, inventory)
         if state is not None:
             new_state = replace(new_state, rf=keep_known_products(state.rf, new_state.rf))
-            self._migrate_remote_identities(state.rf, new_state.rf)
         self._async_refresh_issues(legacy_enabled=snapshot.hub.legacy_enabled)
         self._set_state(new_state)
         for listener in list(self._connect_listeners):
@@ -527,6 +529,8 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
         old = self._state
         self._state = state
         if old is not None:
+            # Before stale devices are removed: a re-keyed remote is not stale
+            self._migrate_remote_identities(old.rf, state.rf)
             self._async_remove_stale(old, state)
             self._async_refresh_devices(old, state)
         if self.data is not None or self.last_update_success is False:
@@ -617,25 +621,31 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
 
     @callback
     def _migrate_remote_identities(self, old: RfStatus, new: RfStatus) -> None:
-        """Re-key a remote's device and entities when its unit id first arrives.
+        """Re-key a remote's device and entities when its unit id first arrives, live.
 
         Entities created for a remote without a reported unit id are keyed by Hub
-        id and slot. When the id arrives, the registry entries are updated so the
-        remote keeps its device, history and automations, and the entry reloads so
-        the live entities pick up the new keys.
+        id and slot. When the id arrives, the live entities take the new key first,
+        then the registry entries are updated, so the remote keeps its device,
+        entities, history and automations without a reload (roadmap 4.8).
         """
-        migrated = False
         for new_slot in new.slots:
             if not new_slot.remote_id:
                 continue
             old_slot = old.slot(new_slot.slot)
             if old_slot is not None and old_slot.remote_id == new_slot.remote_id:
                 continue
-            if self._migrate_slot(new_slot.slot, new_slot.remote_id):
-                migrated = True
-        if migrated:
-            self.reload_pending = True
-            self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
+            self._migrate_slot(new_slot.slot, new_slot.remote_id)
+
+    @callback
+    def async_add_rekey_listener(self, listener: RekeyListener) -> Callable[[], None]:
+        """Call `listener(old, new)` when a remote's identifier changes from old to new."""
+        self._rekey_listeners.append(listener)
+
+        @callback
+        def remove() -> None:
+            self._rekey_listeners.remove(listener)
+
+        return remove
 
     @callback
     def async_migrate_remote_identities(self) -> None:
@@ -652,6 +662,9 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
         )
         if device is None:
             return False
+        # The live entities first, so none of them shows the remote as gone meanwhile
+        for listener in list(self._rekey_listeners):
+            listener(old_identifier, remote_id)
         device_registry.async_update_device(
             device.id, new_identifiers={(DOMAIN, remote_id)}, serial_number=remote_id
         )
@@ -678,9 +691,7 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
         written here. A name the user set stays in front; a value the Hub does not
         know (yet) leaves the registry as it is.
         """
-        if self.reload_pending or (
-            old.hub is new.hub and old.rf is new.rf and old.inventory is new.inventory
-        ):
+        if old.hub is new.hub and old.rf is new.rf and old.inventory is new.inventory:
             return
         device_registry = dr.async_get(self.hass)
         entry_id = self.config_entry.entry_id
@@ -762,8 +773,6 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
         entity that comes back is created again, and Home Assistant restores the
         entity ids, names and areas it had.
         """
-        if self.reload_pending:
-            return
         remotes = new.rf.running and (
             old is None or self.remote_identities(old) != self.remote_identities(new)
         )
