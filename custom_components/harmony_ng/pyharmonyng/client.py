@@ -17,6 +17,7 @@ from .models import (
     IR_PORT_ALL,
     Activity,
     ActivityState,
+    AuthInfo,
     BtStatus,
     HelpResult,
     HubStatus,
@@ -304,6 +305,10 @@ class HarmonyNgClient:
     async def activity_help_answer(self, device_id: str, *, on: bool) -> None:
         """Answer the Help question for one device: `on` false sends its power toggle."""
         await self._post("/api/activity/help/answer", {"device": device_id, "on": on})
+
+    async def get_auth_me(self) -> AuthInfo:
+        """Return whether authentication is on, and the role of this client's token."""
+        return AuthInfo.from_json(await self._get("/api/auth/me"))
 
     async def get_update_status(self) -> UpdateStatus:
         """Return the versions and the state of a running update; checks nothing."""

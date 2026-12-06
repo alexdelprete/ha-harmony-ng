@@ -1,6 +1,15 @@
 # serializer version: 1
 # name: test_diagnostics
   dict({
+    'bridge': dict({
+      'device_ids': dict({
+      }),
+      'devices': 0,
+      'exported': 0,
+      'last_answer': None,
+      'left_out': list([
+      ]),
+    }),
     'capabilities': list([
       'events',
       'ir_raw',
@@ -78,6 +87,7 @@
         'settings': 1762380000,
       }),
       'connected': True,
+      'ha_bridge': None,
       'hub': dict({
         'api_version': 2,
         'auth_enabled': False,
@@ -118,6 +128,7 @@
               'InputHdmi2',
             ]),
             'control_port': 0,
+            'ha_key': None,
             'id': '70321456',
             'manufacturer': 'LG',
             'model': 'OLED65C2',
@@ -133,6 +144,7 @@
               'VolumeDown',
             ]),
             'control_port': 0,
+            'ha_key': None,
             'id': '70321457',
             'manufacturer': 'Sonos',
             'model': 'Arc',
@@ -147,6 +159,7 @@
               'Menu',
             ]),
             'control_port': 0,
+            'ha_key': None,
             'id': '70321458',
             'manufacturer': 'Apple',
             'model': '4K',

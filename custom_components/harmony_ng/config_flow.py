@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import probatio
 
@@ -15,10 +15,12 @@ from homeassistant.config_entries import (
     OptionsFlowWithReload,
 )
 from homeassistant.const import CONF_HOST, CONF_PORT
-from homeassistant.core import callback
-from homeassistant.helpers import config_validation as cv
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
+    EntitySelector,
+    EntitySelectorConfig,
     SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
@@ -29,6 +31,7 @@ from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 from .const import (
     CONF_DEFAULT_ACTIVITY,
     CONF_DELAY_SECS,
+    CONF_EXPORT,
     CONF_TOKEN,
     DEFAULT_DELAY_SECS,
     DEFAULT_PORT,
@@ -39,15 +42,21 @@ from .const import (
     TXT_ID,
     TXT_NAME,
 )
+from .export import EXPORT_DOMAINS, MAX_FRAME
 from .pyharmonyng import (
+    CAP_HA_BRIDGE,
     MIN_API_VERSION,
     HarmonyNgApiError,
     HarmonyNgAuthError,
     HarmonyNgClient,
     HarmonyNgConnectionError,
+    HarmonyNgError,
     HarmonyNgUnsupportedError,
     HubStatus,
 )
+
+if TYPE_CHECKING:
+    from . import HarmonyNgData
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -279,13 +288,23 @@ class HarmonyNgConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class HarmonyNgOptionsFlow(OptionsFlowWithReload):
-    """Default activity and inter-command delay, as the core integration offers."""
+    """The remote's settings, and the entities exported to the Hub.
+
+    The settings reload the entry, as before. The export does not: the bridge sends
+    the new catalog on the entry's connection (Harmony-NG docs/API.md section 12).
+    """
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Show and store the options."""
-        if user_input is not None:
-            return self.async_create_entry(data=user_input)
+        """Offer the two steps."""
+        return self.async_show_menu(step_id="init", menu_options=["settings", "export"])
+
+    async def async_step_settings(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Default activity and inter-command delay, as the core integration offers."""
         options = self.config_entry.options
+        if user_input is not None:
+            return self.async_create_entry(data={**options, **user_input})
         activities = _activity_options(self.config_entry)
         schema = probatio.Schema(
             {
@@ -304,7 +323,104 @@ class HarmonyNgOptionsFlow(OptionsFlowWithReload):
                 ): probatio.All(probatio.Coerce(float), probatio.Range(min=0, max=10)),
             }
         )
-        return self.async_show_form(step_id="init", data_schema=schema)
+        return self.async_show_form(step_id="settings", data_schema=schema)
+
+    async def async_step_export(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Choose the entities the Hub gets as devices (API.md 12)."""
+        entry = self.config_entry
+        runtime = getattr(entry, "runtime_data", None)
+        if runtime is None or runtime.coordinator.data is None:
+            return self.async_abort(reason="not_loaded")
+        if not runtime.coordinator.data.has(CAP_HA_BRIDGE):
+            return self.async_abort(reason="bridge_firmware_too_old")
+        # 12.1: only an admin token, while authentication is on, makes a bridge
+        if not entry.data.get(CONF_TOKEN):
+            return self.async_abort(reason="bridge_needs_admin")
+        try:
+            auth = await runtime.coordinator.transport.auth_me()
+        except HarmonyNgError:
+            return self.async_abort(reason=ERROR_CANNOT_CONNECT)
+        if not auth.auth_enabled:
+            return self.async_abort(reason="bridge_auth_off")
+        if not auth.admin:
+            return self.async_abort(reason="bridge_needs_admin")
+
+        registry = er.async_get(self.hass)
+        errors: dict[str, str] = {}
+        placeholders = {"problems": ""}
+        if user_input is not None:
+            chosen: list[str] = user_input.get(CONF_EXPORT, [])
+            export, problems = await _check_export(self.hass, runtime, chosen)
+            if problems:
+                errors["base"] = "export_refused"
+                placeholders["problems"] = "; ".join(problems)
+            else:
+                # The export goes to the Hub without a reload of the entry
+                self.automatic_reload = False
+                runtime.bridge.async_set_export(export)
+                return self.async_create_entry(data={**entry.options, CONF_EXPORT: export})
+        current = [
+            entity_id
+            for registry_id in entry.options.get(CONF_EXPORT, [])
+            if (entity_id := er.async_resolve_entity_id(registry, registry_id)) is not None
+        ]
+        schema = probatio.Schema(
+            {
+                # A suggested value, not a default: an emptied field must save no entity
+                probatio.Optional(
+                    CONF_EXPORT, description={"suggested_value": current}
+                ): EntitySelector(EntitySelectorConfig(domain=list(EXPORT_DOMAINS), multiple=True))
+            }
+        )
+        return self.async_show_form(
+            step_id="export",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders=placeholders,
+        )
+
+
+async def _check_export(
+    hass: HomeAssistant, runtime: HarmonyNgData, entity_ids: list[str]
+) -> tuple[list[str], list[str]]:
+    """Return the chosen entities' registry ids and what keeps the Hub from taking them.
+
+    The catalog is built as it would be sent, so the checks are the Hub's own: what
+    cannot be exported (12.2: 64 devices, 24 commands per grouped device, an entity
+    without a stable id), the frame size, and names that equal a Hub device's.
+    """
+    registry = er.async_get(hass)
+    export: list[str] = []
+    problems: list[str] = []
+    for entity_id in entity_ids:
+        entry = registry.async_get(entity_id)
+        if entry is None:
+            problems.append(f"{entity_id} has no unique id, so it cannot keep its Hub device")
+        elif entry.platform == DOMAIN:
+            problems.append(f"{entity_id} belongs to this integration")
+        else:
+            export.append(entry.id)
+    if problems:
+        return export, problems
+    bridge = runtime.bridge
+    await bridge.async_instance()
+    catalog = bridge.build(export)
+    problems.extend(f"{left.entity}: {left.reason}" for left in catalog.left_out)
+    if catalog.size > MAX_FRAME:
+        problems.append(
+            f"the export takes {catalog.size} bytes, more than the {MAX_FRAME} the Hub takes"
+        )
+    # 12.2: a name may not equal, without case, the name or id of another Hub device
+    hub_names: dict[str, str] = {}
+    for device in runtime.coordinator.data.inventory.devices:
+        hub_names[device.name.casefold()] = device.name
+        hub_names[device.id.casefold()] = device.id
+    problems.extend(
+        f"{device.name} is already a Hub device ({hub_names[device.name.casefold()]})"
+        for device in catalog.devices
+        if device.name.casefold() in hub_names
+    )
+    return export, problems
 
 
 def _activity_options(entry: ConfigEntry) -> list[SelectOptionDict]:

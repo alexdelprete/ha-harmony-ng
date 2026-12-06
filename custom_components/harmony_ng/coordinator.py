@@ -36,6 +36,8 @@ from .pyharmonyng import (
     BtStatusEvent,
     ButtonEvent,
     ConfigChangedEvent,
+    HaBridgeEvent,
+    HaBridgeStatus,
     HarmonyNgAuthError,
     HarmonyNgConnectionError,
     HarmonyNgError,
@@ -66,6 +68,7 @@ REFETCH_COOLDOWN = 2.0
 
 type ButtonListener = Callable[[RemoteButton], None]
 type IrListener = Callable[[IrSignal], None]
+type ConnectListener = Callable[[], None]
 
 
 DEFAULT_REMOTE_NAME = "Harmony remote"
@@ -141,6 +144,8 @@ class HubState:
     """None while the Hub's firmware has no sleep timer."""
     sleep_timer_ends_at: datetime | None = None
     """When the running timer ends, from its remaining time on arrival (not the Hub's clock)."""
+    ha_bridge: HaBridgeStatus | None = None
+    """The Home Assistant bridge status (API.md 12.6); None while the firmware has none."""
 
     def activity_name(self, activity_id: str) -> str | None:
         """Return the name of an activity, or None for power off and unknown ids."""
@@ -196,6 +201,7 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
         self._device_button_listeners: dict[str, list[ButtonListener]] = {}
         self._hub_button_listeners: list[ButtonListener] = []
         self._ir_listeners: list[IrListener] = []
+        self._connect_listeners: list[ConnectListener] = []
         self._discovery_checked = False
         self._ha_discovery: bool | None = None
         self._inventory_loaded = False
@@ -257,13 +263,16 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
                 for activity in await self.transport.fetch_activities()
                 if activity.id != POWER_OFF_ACTIVITY_ID
             )
-            inventory = await self.transport.fetch_inventory()
+            fetched = await self.transport.fetch_inventory()
         except HarmonyNgAuthError as err:
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN, translation_key="auth_failed"
             ) from err
         except HarmonyNgError as err:
             raise UpdateFailed(f"cannot read the Hub's configuration: {err}") from err
+        # Devices this integration exported (API.md 12.3) are Home Assistant's own
+        # entities: they get no device or entity here, so nothing loops back
+        inventory = Inventory(tuple(d for d in fetched.devices if d.ha_key is None))
         self._state = replace(
             base, activities=activities, inventory=inventory, received_at=dt_util.utcnow()
         )
@@ -415,6 +424,17 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
         return unsubscribe
 
     @callback
+    def async_add_connect_listener(self, listener: ConnectListener) -> Callable[[], None]:
+        """Call `listener` after every reconnect, once the new snapshot is applied."""
+        self._connect_listeners.append(listener)
+
+        @callback
+        def remove() -> None:
+            self._connect_listeners.remove(listener)
+
+        return remove
+
+    @callback
     def async_add_hub_button_listener(self, listener: ButtonListener) -> Callable[[], None]:
         """Subscribe to the keys that come from no RF remote (a Bluetooth remote's, say)."""
         self._hub_button_listeners.append(listener)
@@ -493,6 +513,8 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
             self._migrate_remote_identities(state.rf, new_state.rf)
         self._async_refresh_issues(legacy_enabled=snapshot.hub.legacy_enabled)
         self._set_state(new_state)
+        for listener in list(self._connect_listeners):
+            listener()
         if snapshot.gap or (
             state is not None and dict(state.config_files) != dict(new_state.config_files)
         ):
@@ -537,6 +559,7 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
             booted_at=booted_at,
             sleep_timer=snapshot.sleep_timer,
             sleep_timer_ends_at=_sleep_timer_ends_at(snapshot.sleep_timer, now),
+            ha_bridge=snapshot.ha_bridge,
         )
 
     def _apply_event(self, state: HubState, event: HubEvent) -> HubState:
@@ -578,6 +601,8 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
                 update_run=event.run,
             )
             return replace(state, hub=hub, received_at=now)
+        if isinstance(event, HaBridgeEvent):
+            return replace(state, ha_bridge=event.status, received_at=now)
         if isinstance(event, IrCaptureEvent):
             # A new hub object: the receiver sees the change like a new status
             hub = replace(state.hub, ir_capture=event.enabled, ir_capture_error=event.error)

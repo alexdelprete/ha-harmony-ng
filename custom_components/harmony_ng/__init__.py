@@ -10,8 +10,10 @@ from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
+from .bridge import STORE_VERSION, HaBridge
 from .const import (
     CONF_MQTT_BASE_TOPIC,
     CONF_TOKEN,
@@ -35,6 +37,7 @@ class HarmonyNgData:
     """Runtime data of a config entry."""
 
     coordinator: HarmonyNgCoordinator
+    bridge: HaBridge
 
 
 type HarmonyNgConfigEntry = ConfigEntry[HarmonyNgData]
@@ -106,7 +109,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: HarmonyNgConfigEntry) ->
             return
     coordinator = HarmonyNgCoordinator(hass, entry, build_transport(hass, entry))
     await coordinator.async_config_entry_first_refresh()
-    entry.runtime_data = HarmonyNgData(coordinator=coordinator)
+    # The Home Assistant bridge (API.md 12): idle unless entities are exported
+    bridge = HaBridge(hass, entry, coordinator.transport)
+    await bridge.async_setup()
+    # Registered at once, so a setup that fails below stops the bridge too
+    entry.async_on_unload(bridge.async_stop)
+    entry.runtime_data = HarmonyNgData(coordinator=coordinator, bridge=bridge)
 
     # The Hub device exists before any entity, so remotes can link to it by
     # registry id (via_device_id) and the coordinator can find it by identifier.
@@ -121,6 +129,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: HarmonyNgConfigEntry) ->
     coordinator.async_remove_stale()
     # From here on the coordinator refreshes it whenever the Hub reports a change
     coordinator.async_refresh_discovery_issue(coordinator.data.hub.ha_discovery)
+    entry.async_on_unload(coordinator.async_add_connect_listener(bridge.async_connected))
+    entry.async_on_unload(
+        coordinator.async_add_listener(lambda: bridge.async_status(coordinator.data.ha_bridge))
+    )
+    bridge.async_status(coordinator.data.ha_bridge)
+    bridge.async_connected()
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: HarmonyNgConfigEntry) -> None:
@@ -130,6 +144,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: HarmonyNgConfigEntry) -
         return
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
     await entry.runtime_data.coordinator.async_shutdown()
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: HarmonyNgConfigEntry) -> None:
+    """Drop what the bridge stored for the entry (its names and profiles)."""
+    await Store(hass, STORE_VERSION, f"{DOMAIN}.bridge.{entry.entry_id}").async_remove()
 
 
 async def async_remove_config_entry_device(

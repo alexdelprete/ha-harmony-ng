@@ -38,8 +38,13 @@ HANDSHAKE_TIMEOUT: Final = 10.0
 FRAME_SNAPSHOT: Final = "snapshot"
 FRAME_ACK: Final = "ack"
 FRAME_PONG: Final = "pong"
+BRIDGE_FRAME_TYPES: Final = frozenset({"ha_command"})
+"""Frames the Hub sends to the Home Assistant bridge only (API.md 12.4): no bus events."""
+MAX_ADMIN_FRAME: Final = 65535
+"""Bytes the Hub takes in one frame from an admin connection (API.md 12.1); 4095 otherwise."""
 
 type EventCallback = Callable[[HubEvent], None]
+type BridgeFrameCallback = Callable[[Mapping[str, Any]], None]
 type ConnectionCallback = Callable[[bool], None]
 type SnapshotCallback = Callable[[Snapshot], None]
 
@@ -61,6 +66,7 @@ class HarmonyNgListener:
         silence_timeout: float = DEFAULT_SILENCE_TIMEOUT,
         ack_timeout: float = DEFAULT_ACK_TIMEOUT,
         handshake_timeout: float = HANDSHAKE_TIMEOUT,
+        on_bridge_frame: BridgeFrameCallback | None = None,
     ) -> None:
         """Keep the parameters; `start` opens the socket.
 
@@ -78,6 +84,8 @@ class HarmonyNgListener:
             silence_timeout: seconds without a frame before the socket is dropped.
             ack_timeout: seconds to wait for the acknowledgement of a request.
             handshake_timeout: seconds allowed for the upgrade and the first snapshot.
+            on_bridge_frame: called with every frame the Hub sends to the Home Assistant
+                bridge (`ha_command`); such frames are not events and carry no `seq`.
         """
         self._host = host
         self._port = port
@@ -90,6 +98,7 @@ class HarmonyNgListener:
         self._silence_timeout = silence_timeout
         self._ack_timeout = ack_timeout
         self._handshake_timeout = handshake_timeout
+        self._on_bridge_frame = on_bridge_frame
         self._ws: aiohttp.ClientWebSocketResponse | None = None
         self._task: asyncio.Task[None] | None = None
         self._stopping = False
@@ -167,31 +176,71 @@ class HarmonyNgListener:
                 (an activity change on firmware without the request queue).
             HarmonyNgApiError: the Hub refused for another reason.
         """
-        ws = self._ws
-        if not self._connected or ws is None:
-            raise HarmonyNgConnectionError("the WebSocket is not connected")
-        msg_id = self._next_msg_id
-        self._next_msg_id += 1
-        future: asyncio.Future[Mapping[str, Any]] = asyncio.get_running_loop().create_future()
-        self._pending[msg_id] = future
-        try:
-            await ws.send_json({"action": action, "msgId": msg_id, **fields})
-            async with asyncio.timeout(self._ack_timeout):
-                reply = await future
-        except (aiohttp.ClientError, ConnectionError) as err:
-            raise HarmonyNgConnectionError(f"{action}: {err}") from err
-        except TimeoutError as err:
-            raise HarmonyNgConnectionError(
-                f"{action}: no reply within {self._ack_timeout} s"
-            ) from err
-        finally:
-            self._pending.pop(msg_id, None)
+        reply = await self.request(action, fields)
         if reply.get("type") == FRAME_ACK and reply.get("ok") is False:
             error = str(reply.get("error") or f"{action} refused")
             if reply.get("code") == 409 or "busy" in error.casefold():
                 raise HarmonyNgBusyError(error, status=str(reply.get("status") or "") or None)
             raise HarmonyNgApiError(error)
         return reply
+
+    async def request(
+        self,
+        action: str,
+        fields: Mapping[str, Any],
+        *,
+        reply_within: float | None = None,
+        max_bytes: int | None = None,
+    ) -> Mapping[str, Any]:
+        """Send a request frame and return the Hub's reply as it came, a refusal included.
+
+        Args:
+            action: the action name.
+            fields: the frame's other members.
+            reply_within: seconds to wait for the reply; the acknowledgement timeout if None.
+            max_bytes: the largest frame allowed, in bytes as sent; refused before sending.
+
+        Raises:
+            HarmonyNgConnectionError: the socket is down or the reply never came.
+            HarmonyNgProtocolError: the frame is larger than `max_bytes`.
+        """
+        ws = self._ws
+        if not self._connected or ws is None:
+            raise HarmonyNgConnectionError("the WebSocket is not connected")
+        msg_id = self._next_msg_id
+        frame = encode_frame({"action": action, "msgId": msg_id, **fields})
+        if max_bytes is not None and len(frame.encode()) > max_bytes:
+            raise HarmonyNgProtocolError(
+                f"{action}: {len(frame.encode())} bytes, more than the {max_bytes} allowed"
+            )
+        self._next_msg_id += 1
+        wait = self._ack_timeout if reply_within is None else reply_within
+        future: asyncio.Future[Mapping[str, Any]] = asyncio.get_running_loop().create_future()
+        self._pending[msg_id] = future
+        try:
+            await ws.send_str(frame)
+            async with asyncio.timeout(wait):
+                return await future
+        except (aiohttp.ClientError, ConnectionError) as err:
+            raise HarmonyNgConnectionError(f"{action}: {err}") from err
+        except TimeoutError as err:
+            raise HarmonyNgConnectionError(f"{action}: no reply within {wait} s") from err
+        finally:
+            self._pending.pop(msg_id, None)
+
+    async def send_frame(self, frame: Mapping[str, Any]) -> None:
+        """Send a frame the Hub does not answer (`ha_command_result`, API.md 12.4).
+
+        Raises:
+            HarmonyNgConnectionError: the socket is down or the send failed.
+        """
+        ws = self._ws
+        if not self._connected or ws is None:
+            raise HarmonyNgConnectionError("the WebSocket is not connected")
+        try:
+            await ws.send_str(encode_frame(frame))
+        except (aiohttp.ClientError, ConnectionError) as err:
+            raise HarmonyNgConnectionError(f"{frame.get('action')}: {err}") from err
 
     async def start_activity(self, activity_id: str) -> None:
         """Start an activity through the socket."""
@@ -346,6 +395,12 @@ class HarmonyNgListener:
             elif frame_type == FRAME_SNAPSHOT:
                 self._deliver_snapshot(frame)
             return
+        if frame_type in BRIDGE_FRAME_TYPES:
+            if self._on_bridge_frame is not None:
+                self._on_bridge_frame(frame)
+            else:
+                _LOGGER.debug("Bridge frame %r with no bridge ignored", frame_type)
+            return
         event = parse(frame)
         if event is None:
             _LOGGER.debug("Unknown frame type %r ignored", frame_type)
@@ -360,6 +415,11 @@ class HarmonyNgListener:
         self._last_seq = max(self._last_seq or 0, snapshot.seq)
         if self._on_snapshot is not None:
             self._on_snapshot(snapshot)
+
+
+def encode_frame(frame: Mapping[str, Any]) -> str:
+    """Return a frame as sent: compact JSON, UTF-8 left as it is, so its size is its bytes."""
+    return json.dumps(frame, separators=(",", ":"), ensure_ascii=False)
 
 
 def _decode(data: str) -> Mapping[str, Any]:

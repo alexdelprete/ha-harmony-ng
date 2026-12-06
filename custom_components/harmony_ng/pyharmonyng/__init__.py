@@ -9,6 +9,7 @@ from __future__ import annotations
 from .capabilities import (
     ALL_CAPABILITIES,
     CAP_EVENTS,
+    CAP_HA_BRIDGE,
     CAP_IR_CAPTURE,
     CAP_IR_RAW,
     CAP_LEGACY,
@@ -29,6 +30,7 @@ from .events import (
     BtStatusEvent,
     ButtonEvent,
     ConfigChangedEvent,
+    HaBridgeEvent,
     HubEvent,
     IrCaptureEvent,
     IrReceivedEvent,
@@ -47,7 +49,7 @@ from .exceptions import (
     HarmonyNgProtocolError,
     HarmonyNgUnsupportedError,
 )
-from .listener import HarmonyNgListener
+from .listener import BRIDGE_FRAME_TYPES, MAX_ADMIN_FRAME, HarmonyNgListener, encode_frame
 from .models import (
     IR_PORT_ALL,
     IR_PORT_FRONT,
@@ -58,10 +60,12 @@ from .models import (
     ActivityProgress,
     ActivityState,
     ActivityStatus,
+    AuthInfo,
     BtHost,
     BtStatus,
     CommandAction,
     Device,
+    HaBridgeStatus,
     HelpDevice,
     HelpResult,
     HubStatus,
@@ -82,7 +86,9 @@ __version__ = "0.1.0"
 
 __all__ = [
     "ALL_CAPABILITIES",
+    "BRIDGE_FRAME_TYPES",
     "CAP_EVENTS",
+    "CAP_HA_BRIDGE",
     "CAP_IR_CAPTURE",
     "CAP_IR_RAW",
     "CAP_LEGACY",
@@ -100,6 +106,7 @@ __all__ = [
     "IR_PORT_FRONT",
     "IR_PORT_JACK1",
     "IR_PORT_JACK2",
+    "MAX_ADMIN_FRAME",
     "MIN_API_VERSION",
     "POWER_OFF_ACTIVITY_ID",
     "UPDATE_CHECK_TIMEOUT",
@@ -109,6 +116,7 @@ __all__ = [
     "ActivityState",
     "ActivityStateEvent",
     "ActivityStatus",
+    "AuthInfo",
     "BtHost",
     "BtStatus",
     "BtStatusEvent",
@@ -116,6 +124,8 @@ __all__ = [
     "CommandAction",
     "ConfigChangedEvent",
     "Device",
+    "HaBridgeEvent",
+    "HaBridgeStatus",
     "HarmonyNgApiError",
     "HarmonyNgAuthError",
     "HarmonyNgBusyError",
@@ -146,5 +156,6 @@ __all__ = [
     "UpdateState",
     "UpdateStateEvent",
     "UpdateStatus",
+    "encode_frame",
     "parse",
 ]

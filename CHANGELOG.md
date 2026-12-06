@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Export to Harmony-NG: an options step that turns Home Assistant entities into Hub devices,
+  following section 12 of the Harmony-NG API (the Home Assistant bridge, roadmap 4.5 step 1).
+  Lights, switches, input booleans, fans, covers and media players become one device each,
+  the scenes, scripts and buttons of an area one device together. The entry's own WebSocket is
+  the bridge: it sends the catalog at every connect and after changes, and runs the Hub's
+  commands as service calls, each answered within 1.5 seconds. Repairs say when the Hub
+  refuses the export. Needs firmware with the bridge, authentication on and an admin token;
+  nothing changes for entries that export nothing.
+
+### Changed
+
+- The options open on a menu: the remote settings, and Export to Harmony-NG. Saving the
+  settings keeps the export.
+
 ## [0.1.16] - 2026-12-05
 
 ### Added

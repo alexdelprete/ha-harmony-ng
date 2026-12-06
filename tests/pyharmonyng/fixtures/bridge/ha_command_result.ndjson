@@ -1,0 +1,2 @@
+{"action": "ha_command_result", "requestId": "4f1c9a07", "ok": true}
+{"action": "ha_command_result", "requestId": "9b2e5d10", "ok": false, "error": "Entity light.living is unavailable"}

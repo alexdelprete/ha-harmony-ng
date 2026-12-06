@@ -1,15 +1,18 @@
 # Implementation specification for the Harmony NG integration and pyharmonyng
 
-Version 1.2, 2026-12-03 (1.1: 2026-11-09, 1.0: 2026-11-06). Companion to `docs/HA_INTEGRATION_ARCHITECTURE.md` (the
-design and its reasoning) and to `docs/HA_INTEGRATION_FIRMWARE_SPEC.md` (what the firmware provides). This document
-pins what the integration and its library implement, entity by entity and call by call, so that the two integration
-and the firmware side know which flag unlocks what.
+Version 1.3, 2026-12-06 (1.2: 2026-12-03, 1.1: 2026-11-09, 1.0: 2026-11-06). Companion to
+`docs/HA_INTEGRATION_ARCHITECTURE.md` (the design and its reasoning) and to `docs/HA_INTEGRATION_FIRMWARE_SPEC.md`
+(what the firmware provides). This document pins what the integration and its library implement, entity by entity
+and call by call, so that the two integration and the firmware side know which flag unlocks what.
 
 Version 1.1 records what was built, up to integration release 0.1.7 and firmware specification 1.1. Where the
 implementation differs from version 1.0 the text says so ("As built"); section 7 lists what was added beyond it.
 
 Version 1.2 describes the integration as WebSocket only, from release 0.1.13: the API transport (REST plus the
 WebSocket) is the only one. Section 7.1 records why the MQTT transport was removed and how entries were migrated.
+
+Version 1.3 adds section 7.2: the integration side of the Home Assistant bridge (Harmony-NG `docs/API.md` section 12,
+roadmap 4.5 step 1), built against a fake Hub before any firmware has it.
 
 ## 0. Scope and delivery
 
@@ -656,3 +659,47 @@ changed:
   update state read (2.7), and the library's read of `ha_discovery` from the hub object (2.9).
 - Kept: discovery over zeroconf `_harmony-ng._tcp.local.` (MQTT never took part in finding the Hub) and the
   `mqtt_discovery_orphans` repair, which reads the setting from the WebSocket.
+
+### 7.2 Home Assistant bridge, step 1 (0.1.17)
+
+The integration side of Harmony-NG `docs/API.md` section 12: entities exported to the Hub as devices, their commands
+run as service calls. State reports (12.5, step 3) and the remote's part (step 2) are not in it.
+
+- **Where.** `export.py` builds the catalog (12.2); `bridge.py` sends it and runs `ha_command` (12.4); the options
+  flow has an "Export to Harmony-NG" step. The library has the capability `ha_bridge`, the `ha_bridge` status (event
+  and snapshot field, 12.6), `GET /api/auth/me`, a `request` that returns a refusal whole and a size limit, and
+  `send_frame` for the result, which gets no reply.
+- **No new connection.** The entry's WebSocket becomes the bridge with its first accepted catalog (12.1). With an
+  empty export and no device on the Hub (stored), nothing runs: no listener, no request, no catalog.
+- **Catalog from the registry.** Names, areas, features and capabilities come from the entity, device and area
+  registries, never from states, so a catalog sent at startup is complete. What an entity offers is stored as a
+  profile while the entity is available (a media player only while it is on) and reused while it is not, so a
+  catalog never drops commands that bindings name. Commands carry an explicit `class`; sliders and the Input select
+  their `stateField`. `state` is `false` for every device until state reports exist.
+- **Domains.** One device per light, switch, input boolean, fan, cover and media player; one per area, keyed
+  `area:<area id>:run`, for scenes, scripts and buttons, with one `action` command each keyed by the entity's
+  registry id. A media player's sources become the options of one Input select: those of 1 to 31 bytes without `<`,
+  `>` or control characters, distinct, the first 16.
+- **Names.** Device names follow Home Assistant, cleaned and cut to 63 bytes; two equal names get the area or a
+  number. Command names are derived once and stored; a name the Hub kept (`keptNames`) is used from then on.
+- **Sending.** At every connect and after a registry change (gathered for 1 s). A changed catalog waits 5 s after
+  the previous changed one; `429` is sent again after `retry_after`, `409` with `"reason": "applying"` after 2 s, and
+  a catalog without an answer after 30 s, 5 s later, while the socket is up. `403`, `409` with `"reason":
+  "instance"`, `400` (with the clashes), `413`, `500`, a `409` without a known reason and a frame over 65535 bytes
+  raise one of three repairs (`bridge_not_admin`, `bridge_other_instance`, `bridge_refused`) until a catalog passes.
+  The two `409`s are told apart by `reason` only (`docs/API.md` at upstream 0c4b0a3a). When the Hub's status shows
+  its instance forgotten, the catalog is sent again.
+- **Commands.** One queue per device: commands run in the order received. Each gets one result, within 1.5 s of its
+  arrival, "still running" after that while the call goes on. A `step` command still queued when its 1.5 s end is
+  answered "device busy" and never runs: the Hub sends a held key's next tick once the previous one is answered, so
+  ticks queued behind a slow device would keep stepping after the release. Errors: "value out of range", "device
+  ... is not exported", "command ... is not exported", "Entity ... not found", "Entity ... is unavailable", or Home
+  Assistant's own error.
+- **Options flow.** The step aborts without the capability, without a token, with authentication off or a non-admin
+  token. It refuses what the Hub would: no unique id, this integration's entities, what the catalog leaves out, a
+  frame too large, names of Hub devices. It saves registry ids and does not reload the entry.
+- **Inventory.** Devices with `ha.key` are left out of the coordinator's inventory: they get no Home Assistant device
+  or entity.
+- **Tests.** `tests/bridge_hub.py` is a fake Hub with the Hub side of section 12 (capability, admin auth, the one
+  instance rule, every catalog rule and refusal, `ha_command` out, the result in, the status); `test_bridge_hub.py`
+  pins it to the section's example frames. `test_bridge.py` runs the real transport against it.
