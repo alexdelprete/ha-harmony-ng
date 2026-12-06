@@ -52,6 +52,8 @@ CATALOG_REPLY_WITHIN: Final = 30.0
 ANSWER_WITHIN: Final = 1.5
 """Seconds from an `ha_command`'s arrival to its result (12.4); the Hub waits 2 s."""
 STILL_RUNNING: Final = "still running"
+BUSY: Final = "device busy"
+"""The error of a step command dropped before it started (held keys, 12.4)."""
 BRIDGE_ISSUES: Final = (ISSUE_BRIDGE_NOT_ADMIN, ISSUE_BRIDGE_OTHER_INSTANCE, ISSUE_BRIDGE_REFUSED)
 
 
@@ -370,8 +372,12 @@ class HaBridge:
         if not isinstance(request_id, str) or not request_id:
             _LOGGER.debug("ha_command without a requestId: %s", frame)
             return
-        result = _Result(self, request_id)
         device_key = str(frame.get("deviceKey") or "")
+        device = self.catalog.device(device_key) if self.catalog else None
+        command = device.command(str(frame.get("commandKey"))) if device else None
+        result = _Result(
+            self, request_id, step=command is not None and command.command_class == "step"
+        )
         previous = self._tails.get(device_key)
         task = self.entry.async_create_background_task(
             self.hass, self._run(frame, previous, result), f"{DOMAIN} ha_command {request_id}"
@@ -390,6 +396,9 @@ class HaBridge:
         """Run one command after the device's previous one (12.4: in the order received)."""
         if previous is not None:
             await asyncio.wait([previous])
+        if result.dropped:
+            return
+        result.started = True
         try:
             domain, service, data = self._service_call(frame)
             await self.hass.services.async_call(domain, service, data, blocking=True)
@@ -418,18 +427,33 @@ class HaBridge:
 
 
 class _Result:
-    """The one `ha_command_result` of a command: its own, or "still running" after 1.5 s."""
+    """The one `ha_command_result` of a command: its own, or one sent after 1.5 s.
 
-    def __init__(self, bridge: HaBridge, request_id: str) -> None:
+    After 1.5 s a call that runs is answered "still running" and goes on (12.4). A step
+    command that has not started yet is answered "device busy" and never runs: the Hub
+    sends a held key's next tick as soon as the previous one is answered (12.4 Held
+    keys), and ticks queued behind a slow device would keep stepping after the release.
+    """
+
+    def __init__(self, bridge: HaBridge, request_id: str, *, step: bool) -> None:
         self._bridge = bridge
         self._request_id = request_id
+        self._step = step
         self._sent = False
+        self.started = False
+        self.dropped = False
         bridge._results.add(self)  # noqa: SLF001
         self._unsub = async_call_later(bridge.hass, ANSWER_WITHIN, self._late)
 
     @callback
     def _late(self, _now: Any) -> None:
         self._unsub = None
+        if self._step and not self.started:
+            # A held key's next tick comes once this is answered: a step still queued
+            # behind a slow call is dropped, so nothing keeps stepping after the release
+            self.dropped = True
+            self.send(ok=False, error=BUSY)
+            return
         # The call is allowed to finish; its own result is not sent any more
         self.send(ok=False, error=STILL_RUNNING)
 

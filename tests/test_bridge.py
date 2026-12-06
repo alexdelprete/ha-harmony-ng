@@ -10,6 +10,8 @@ import asyncio
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import timedelta
+import importlib
+from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
@@ -25,6 +27,8 @@ from custom_components.harmony_ng.const import (
     ISSUE_BRIDGE_OTHER_INSTANCE,
     ISSUE_BRIDGE_REFUSED,
 )
+from custom_components.harmony_ng.diagnostics import async_get_config_entry_diagnostics
+from custom_components.harmony_ng.export import _RUN_SERVICE, _SPECS
 from custom_components.harmony_ng.pyharmonyng import AuthInfo, HarmonyNgConnectionError
 from homeassistant.components.media_player import MediaPlayerEntityFeature as Feature
 from homeassistant.const import CONF_HOST, CONF_PORT
@@ -38,6 +42,7 @@ from homeassistant.helpers import (
     issue_registry as ir,
 )
 from homeassistant.util import dt as dt_util
+from homeassistant.util.yaml import load_yaml_dict
 
 from .bridge_hub import ADMIN_TOKEN, USER_TOKEN, FakeBridgeHub
 from .conftest import HUB_ID, FakeTransport
@@ -853,3 +858,110 @@ async def test_export_step_sends_the_catalog_without_a_reload(
     await until(lambda: len(bridge_hub.answers) == 2)
     assert bridge_hub.ha_devices == {}
     await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_held_step_keys_never_step_after_the_release(
+    hass: HomeAssistant, bridge_hub: FakeBridgeHub, lamp: er.RegistryEntry
+) -> None:
+    """12.4 Held keys: ticks queued behind a slow step are dropped, the running one finishes."""
+    release = asyncio.Event()
+    steps: list[int] = []
+
+    async def slow(call: ServiceCall) -> None:
+        steps.append(call.data["brightness_step_pct"])
+        await release.wait()
+
+    hass.services.async_register("light", "turn_on", slow)
+    entry = await set_up(hass, bridge_hub, lamp)
+    await acked(entry)
+    first = asyncio.create_task(bridge_hub.command(lamp.id, "bright_up", wait=30))
+    await until(lambda: steps == [10])
+    # The Hub sends the next tick only when the previous one is answered; here the
+    # remote's ticks arrive while the first is still running
+    ticks = [
+        asyncio.create_task(bridge_hub.command(lamp.id, "bright_up", wait=30)) for _ in range(3)
+    ]
+    await asyncio.sleep(0.05)
+    later(hass, 1.6)
+    assert (await first)["error"] == "still running"
+    assert [(await tick)["error"] for tick in ticks] == ["device busy"] * 3
+    release.set()
+    await hass.async_block_till_done()
+    # Only the step that had started ran
+    assert steps == [10]
+    # A command that is not a step still runs after its "still running"
+    release.clear()
+    toggles: list[str] = []
+
+    async def toggle(call: ServiceCall) -> None:
+        toggles.append(call.service)
+
+    hass.services.async_register("light", "toggle", toggle)
+    first = asyncio.create_task(bridge_hub.command(lamp.id, "bright_down", wait=30))
+    await until(lambda: steps == [10, -10])
+    queued = asyncio.create_task(bridge_hub.command(lamp.id, "toggle", wait=30))
+    await asyncio.sleep(0.05)
+    later(hass, 1.6)
+    assert (await first)["error"] == "still running"
+    assert (await queued)["error"] == "still running"
+    release.set()
+    await until(lambda: toggles == ["toggle"])
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_bridge_status_in_diagnostics(
+    hass: HomeAssistant, bridge_hub: FakeBridgeHub, lamp: er.RegistryEntry
+) -> None:
+    """12.6 on the Hub's side, the export and the last answer on the integration's."""
+    entry = await set_up(hass, bridge_hub, lamp)
+    await acked(entry)
+    await until(lambda: (s := entry.runtime_data.coordinator.data.ha_bridge) and s.connected)
+    data = await async_get_config_entry_diagnostics(hass, entry)
+    status = data["state"]["ha_bridge"]
+    assert status["connected"] is True
+    assert status["instance"] == await bridge(entry).async_instance()
+    assert status["devices"] == 1
+    assert data["bridge"]["exported"] == 1
+    assert data["bridge"]["devices"] == 1
+    assert data["bridge"]["device_ids"] == {lamp.id: bridge_hub.ha_devices[lamp.id]["id"]}
+    assert data["bridge"]["last_answer"]["ok"] is True
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_profiles_survive_a_restart(hass: HomeAssistant, bridge_hub: FakeBridgeHub) -> None:
+    """A media player off or not loaded after a restart keeps its commands on the Hub."""
+    tv = add(
+        hass,
+        "media_player.tv",
+        features=Feature.TURN_ON | Feature.TURN_OFF | Feature.SELECT_SOURCE,
+        capabilities={"source_list": ["HDMI 1", "HDMI 2"]},
+    )
+    entry = await set_up(hass, bridge_hub, tv)
+    await acked(entry)
+    first = bridge_hub.catalogs[0]
+    await hass.config_entries.async_unload(entry.entry_id)
+    # Restarted: the integration behind the TV has not loaded it yet, and then it is off
+    er.async_get(hass).async_update_entity(
+        tv.entity_id, supported_features=int(Feature.TURN_ON), capabilities=None
+    )
+    hass.states.async_set("media_player.tv", "unavailable")
+    bridge_hub.last_changed_at = None
+    await hass.config_entries.async_setup(entry.entry_id)
+    await until(lambda: len(bridge_hub.answers) == 2)
+    assert bridge_hub.catalogs[1]["devices"] == first["devices"]
+    assert bridge_hub.answers[1]["changed"] is False
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+def test_every_command_names_a_real_service() -> None:
+    """The service of every command is one its domain declares (its services.yaml)."""
+    declared: dict[str, set[str]] = {}
+    for domain in (*_SPECS, *_RUN_SERVICE):
+        component = importlib.import_module(f"homeassistant.components.{domain}")
+        path = Path(component.__file__).parent / "services.yaml"
+        declared[domain] = set(load_yaml_dict(str(path)))
+    for domain, specs in _SPECS.items():
+        for spec in specs:
+            assert spec.service in declared[domain], (domain, spec.service)
+    for domain, service in _RUN_SERVICE.items():
+        assert service in declared[domain], (domain, service)

@@ -688,8 +688,10 @@ run as service calls. State reports (12.5, step 3) and the remote's part (step 2
   repairs (`bridge_not_admin`, `bridge_other_instance`, `bridge_refused`) until a catalog passes. When the Hub's
   status shows its instance forgotten, the catalog is sent again.
 - **Commands.** One queue per device: commands run in the order received. Each gets one result, within 1.5 s of its
-  arrival, "still running" after that while the call goes on. Errors: "value out of range", "device ... is not
-  exported", "command ... is not exported", "Entity ... not found", "Entity ... is unavailable", or Home
+  arrival, "still running" after that while the call goes on. A `step` command still queued when its 1.5 s end is
+  answered "device busy" and never runs: the Hub sends a held key's next tick once the previous one is answered, so
+  ticks queued behind a slow device would keep stepping after the release. Errors: "value out of range", "device
+  ... is not exported", "command ... is not exported", "Entity ... not found", "Entity ... is unavailable", or Home
   Assistant's own error.
 - **Options flow.** The step aborts without the capability, without a token, with authentication off or a non-admin
   token. It refuses what the Hub would: no unique id, this integration's entities, what the catalog leaves out, a

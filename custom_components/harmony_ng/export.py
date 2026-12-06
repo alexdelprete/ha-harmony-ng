@@ -148,7 +148,7 @@ _MEDIA_PLAYER: Final = (
           toggle_attribute="is_volume_muted"),
     _Spec("volume", "Volume", "Volume", KIND_SLIDER, "action", "volume_set",
           features=_MP.VOLUME_SET, state_field="volume", value_field="volume_level"),
-    _Spec("play_pause", "PlayPause", "Play/Pause", KIND_BUTTON, "action", "media_play_pause",
+    _Spec("play_pause", "PlayPause", "Play/Pause", KIND_BUTTON, "toggle", "media_play_pause",
           features=_MP.PLAY | _MP.PAUSE),
     _Spec("play", "Play", "Play", KIND_BUTTON, "action", "media_play", features=_MP.PLAY),
     _Spec("pause", "Pause", "Pause", KIND_BUTTON, "action", "media_pause", features=_MP.PAUSE),
