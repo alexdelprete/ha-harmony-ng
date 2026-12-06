@@ -100,6 +100,7 @@ The Hub is found automatically on the local network. Otherwise add the integrati
 | Personal Access Token | setup, reauthenticate, reconfigure | Only when the Hub has authentication enabled; create one in the Hub's web UI under Users |
 | Default activity | options | Activity started by `remote.turn_on` without an activity: the previous one or a named one |
 | Delay between commands | options | Seconds between the commands of one `remote.send_command` call, 0.4 by default |
+| Export to Harmony-NG | options | Home Assistant entities the Hub gets as devices (see below) |
 
 <!-- pyml enable md013 -->
 
@@ -115,6 +116,30 @@ when it was added (kept current by discovery). If that address no longer reaches
 Troubleshooting.
 The Hub's own MQTT, including Home Assistant MQTT discovery, is not affected and stays available
 for those who use the Hub without this integration.
+
+### Exporting entities to the Hub
+
+The options step **Export to Harmony-NG** turns Home Assistant entities into Hub devices, so a
+remote key, a screen button or an activity can switch a light, close a blind or run a scene. It
+follows section 12 of the Harmony-NG API: the Hub sends each command back to Home Assistant,
+which runs it as a service call.
+
+- A light, switch, input boolean, fan, cover or media player becomes one Hub device, with the
+  commands it supports: power on, off and toggle, steps such as Brightness + or Volume +, a
+  slider for brightness, speed, position or volume, and the media player's sources as one
+  Input command. The scenes, scripts and buttons of an area become one device together.
+- The Hub keeps a command's first name, so key bindings never break; names and areas follow
+  Home Assistant.
+- It needs firmware with the Home Assistant bridge (the `ha_bridge` capability), authentication
+  on, and the Personal Access Token of an admin account on this entry. The step says what is
+  missing. It also refuses a choice the Hub would refuse: more than 64 devices, more than 24
+  scenes, scripts and buttons in an area, or a name already used by a Hub device.
+- One Home Assistant instance at a time is the Hub's bridge. To move a Hub to another
+  instance, use Forget in the Hub's web UI.
+- Nothing changes while nothing is exported: no catalog, no request, no new entity. Exported
+  entities get no Harmony NG device or entity in Home Assistant.
+
+The Hub shows no state for these devices yet: state reports come in a later step.
 
 ## Actions
 
@@ -216,6 +241,9 @@ A name you set in Home Assistant stays in front.
   Hub's update state every few seconds while an install runs.
 - A remote's product name (Harmony Ultimate, Elite, 950 and so on) needs firmware that reports
   it. Until then a touchscreen remote is shown as "Harmony remote" without a model.
+- Exporting entities needs firmware with the Home Assistant bridge, which no Harmony-NG release
+  has yet. The Hub shows no state for exported devices, and the remotes show their command names
+  until their firmware shows labels.
 
 ## Troubleshooting
 
