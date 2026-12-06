@@ -2,7 +2,7 @@
 
 # Harmony NG Integration Architecture
 
-Design document for the Harmony NG custom integration. Last updated 2026-12-03.
+Design document for the Harmony NG custom integration. Last updated 2026-12-06.
 
 Written 2026-11-06. The section "As built" records where the implementation differs from the design.
 
@@ -262,8 +262,10 @@ again on a config_changed event. A missed-heartbeat watchdog marks the entry una
 
 **Config flow.** Steps: discovered Hub or manual host and port; optional Personal Access Token, validated by one status
 call; then the entry is created. Reauth flow for an invalidated token. Reconfigure flow for host, port and token.
-Options flow with reload for default activity and inter-command delay, the two options core users already have. Unique
-id is the Hub's stable id from the TXT record or status call, never the host.
+Options flow with reload for default activity and inter-command delay, the two options core users already have. Since
+0.1.17 the options open on a menu: these settings, still with a reload, and Export to Harmony-NG, which sends the
+bridge's catalog without one (see As built). Unique id is the Hub's stable id from the TXT record or status call, never
+the host.
 
 **Changing the address.** Host, port and token are settings of the config entry, never part of any identity. The
 reconfigure flow validates a new address against the same Hub id, refuses a Hub whose id differs, writes it into entry
@@ -283,8 +285,9 @@ integration until it is published on PyPI. This satisfies the three Platinum rul
 
 **Repo layout.** custom_components/harmony_ng with __init__.py, config_flow.py, const.py, coordinator.py, entity.py,
 transport/ (__init__.py with the protocol, api.py), remote.py, select.py, sensor.py, binary_sensor.py, button.py,
-event.py, infrared.py, update.py, diagnostics.py, repairs.py, services.py, icons.json, translations/en.json,
-quality_scale.yaml, brand/. tests/ mirror the modules with snapshot tests per platform.
+event.py, infrared.py, update.py, bridge.py and export.py (the Home Assistant bridge and its catalog, 0.1.17),
+diagnostics.py, repairs.py, services.py, icons.json, translations/en.json, quality_scale.yaml, brand/. tests/ mirror the
+modules with snapshot tests per platform.
 
 **Services.** Entity services on the remote entity: send_command with device, delay_secs, hold_secs and num_repeats as
 in core, plus sync. Integration services registered in async_setup: ir_send for a device command by name with port and
@@ -464,8 +467,9 @@ pyharmonyng was free on 2026-11-06.
 
 ## As built
 
-Status on 2026-11-09, with integration release 0.1.7 and firmware specification 1.1; the last paragraph adds 0.1.13.
-The firmware specification's status table says which firmware parts are merged upstream, open or not posted yet.
+Status on 2026-11-09, with integration release 0.1.7 and firmware specification 1.1; the last two paragraphs add 0.1.13
+and 0.1.17. The firmware specification's status table says which firmware parts are merged upstream, open or not posted
+yet.
 
 **Infrared capture.** The capture state is part of the Hub's status fields, so it is in the snapshot's hub object and
 in MQTT `<base>/hub`: `ir_capture`, plus `ir_capture_error` only while the receiver has a problem. Every change is
@@ -510,6 +514,21 @@ Reconfigure. Discovery is unchanged (mDNS only). The repair for MQTT discovery e
 discovery setting from the WebSocket snapshot and the `mqtt_status` event. The Hub keeps all its MQTT: retained state,
 the command channel, Home Assistant MQTT discovery and MQTT devices.
 
+**Home Assistant bridge, step 1 (0.1.17).** The integration side of section 12 of the Harmony-NG API, as settled
+upstream in 0c4b0a3a: Home Assistant entities exported to the Hub as Hub devices, their commands run back in Home
+Assistant as service calls. An options step, Export to Harmony-NG, picks the entities. It needs the Hub's `ha_bridge`
+capability, authentication on and an admin token, and refuses what the Hub would refuse. The entry's own WebSocket
+becomes the bridge with its first accepted catalog, so no connection is added, and an entry that exports nothing sends
+nothing. export.py builds the catalog from the entity, device and area registries, never from states: one Hub device per
+light, switch, input boolean, fan, cover or media player, one per area for scenes, scripts and buttons, every command
+with its class. What an entity offers is kept as a profile taken while it is available, so a catalog sent at startup or
+while a TV is off never drops commands that bindings name. bridge.py sends the catalog at every connect and after
+registry changes, at most one changed catalog per 5 s, and handles every answer of 12.2, the two `409`s by their
+`reason`; refusals raise repairs. Each `ha_command` runs as a service call, in order per device, answered within 1.5 s:
+"still running" after that, and "device busy" for a `step` still queued, which is dropped so a held key never steps
+after the release. Devices the Hub lists as exported get no device or entity in Home Assistant. It is tested against a
+fake Hub with the Hub side of section 12. State reports (step 3) and the remote (step 2) come later.
+
 ## Sources
 
 - harmony-ng firmware repository, main at f44074d (includes #74) plus branch feat/rf-wake (#81):
@@ -534,3 +553,5 @@ the command channel, Home Assistant MQTT discovery and MQTT devices.
   [pytest-homeassistant-custom-component notice](https://github.com/MatthewFlamm/pytest-homeassistant-custom-component).
 - [hassfest quality_scale.py in core
   2026.11.0](https://raw.githubusercontent.com/home-assistant/core/2026.11.0/script/hassfest/quality_scale.py).
+- harmony-ng docs/API.md section 12, the Home Assistant bridge, at upstream
+  [0c4b0a3](https://github.com/iranl/harmony-ng/commit/0c4b0a3ac6f04aed66a8ab2951b8138537b2ae5f).
