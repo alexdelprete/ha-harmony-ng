@@ -1,0 +1,11 @@
+{
+ "type": "ack",
+ "action": "ha_catalog",
+ "msgId": 6,
+ "ok": false,
+ "code": 409,
+ "reason": "instance",
+ "instance": "8a0c5bd3e2c14b8f9d7e6a5b4c3d2e1f",
+ "name": "Home",
+ "error": "Home Assistant instance Home (8a0c5bd3e2c14b8f9d7e6a5b4c3d2e1f) is stored"
+}

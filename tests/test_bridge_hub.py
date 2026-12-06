@@ -83,8 +83,11 @@ async def test_one_instance(bridge_hub: FakeBridgeHub) -> None:
         await ws.close()
         other = await connect(bridge_hub, session)
         answer = await send_catalog(other, {**example(), "instance": OTHER})
-        assert answer["code"] == 409
-        assert "Home" in answer["error"]
+        # The 409 of 12.2, shaped as the section's example
+        expected = load_json("bridge/catalog_refused_instance")
+        assert answer.keys() == expected.keys()
+        assert (answer["code"], answer["reason"]) == (409, "instance")
+        assert (answer["instance"], answer["name"]) == (expected["instance"], expected["name"])
         await bridge_hub.forget()
         bridge_hub.last_changed_at = None  # 5 s later
         assert (await send_catalog(other, {**example(), "instance": OTHER}))["ok"] is True
@@ -131,7 +134,8 @@ async def test_refusals(bridge_hub: FakeBridgeHub) -> None:
         assert answer["code"] == 400
         assert [c["key"] for c in answer["clashes"]] == [d["key"] for d in bad["devices"]]
         bridge_hub.applying = True
-        assert "being applied" in (await send_catalog(ws, example()))["error"]
+        applying = await send_catalog(ws, example())
+        assert (applying["code"], applying["reason"]) == (409, "applying")
         bridge_hub.applying = False
         bridge_hub.store_too_large = True
         assert (await send_catalog(ws, example()))["code"] == 413

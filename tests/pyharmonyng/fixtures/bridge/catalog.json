@@ -15,19 +15,22 @@
      "key": "toggle",
      "name": "PowerToggle",
      "label": "Toggle",
-     "kind": "switch"
+     "kind": "switch",
+     "class": "power_toggle"
     },
     {
      "key": "on",
      "name": "PowerOn",
      "label": "On",
-     "kind": "button"
+     "kind": "button",
+     "class": "power_on"
     },
     {
      "key": "off",
      "name": "PowerOff",
      "label": "Off",
-     "kind": "button"
+     "kind": "button",
+     "class": "power_off"
     },
     {
      "key": "bright_up",
@@ -41,6 +44,7 @@
      "name": "Brightness",
      "label": "Brightness",
      "kind": "slider",
+     "class": "action",
      "stateField": "level"
     }
    ]

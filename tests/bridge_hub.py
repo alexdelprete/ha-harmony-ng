@@ -267,7 +267,7 @@ class FakeBridgeHub(FakeHub):
         if not self.auth_enabled or self.roles.get(ws) != "admin":
             raise CatalogError(403, "the bridge needs an admin token while authentication is on")
         if self.applying:
-            raise CatalogError(409, "catalog being applied")
+            raise CatalogError(409, "catalog being applied", reason="applying")
         instance = catalog.get("instance")
         if not isinstance(instance, str) or not INSTANCE.fullmatch(instance):
             raise CatalogError(400, "instance: 32 hex digits")
@@ -276,8 +276,10 @@ class FakeBridgeHub(FakeHub):
         if self.instance is not None and self.ha_devices and instance != self.instance:
             raise CatalogError(
                 409,
-                f"Home Assistant instance {self.instance_name} ({self.instance}) is the bridge;"
-                " forget it first",
+                f"Home Assistant instance {self.instance_name} ({self.instance}) is stored",
+                reason="instance",
+                instance=self.instance,
+                name=self.instance_name,
             )
         devices = catalog.get("devices")
         if not isinstance(devices, list) or len(devices) > MAX_DEVICES:

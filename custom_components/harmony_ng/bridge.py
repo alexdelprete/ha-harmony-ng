@@ -46,7 +46,7 @@ CATALOG_INTERVAL: Final = 5.0
 CHANGE_DELAY: Final = 1.0
 """Seconds to gather registry changes into one catalog."""
 APPLYING_RETRY: Final = 2.0
-"""Seconds before sending again after 409 "catalog being applied"."""
+"""Seconds before sending again after 409 with `"reason": "applying"`."""
 CATALOG_REPLY_WITHIN: Final = 30.0
 """Seconds to wait for the catalog's ack: the Hub answers once the catalog is applied."""
 QUEUE_WAIT: Final = 10.0
@@ -304,13 +304,16 @@ class HaBridge:
             retry = reply.get("retry_after")
             self._retry_in(float(retry) if isinstance(retry, int | float) else CATALOG_INTERVAL)
             return
-        if code == 409 and "being applied" in error:
+        # 12.2: the two kinds of 409 are told apart by `reason`, never by the error text
+        reason = reply.get("reason")
+        if code == 409 and reason == "applying":
             self._retry_in(APPLYING_RETRY)
             return
         if code == 403:
             self._refused(ISSUE_BRIDGE_NOT_ADMIN, {})
-        elif code == 409:
-            self._refused(ISSUE_BRIDGE_OTHER_INSTANCE, {"error": error})
+        elif code == 409 and reason == "instance":
+            stored = f"{reply.get('name')} ({reply.get('instance')})"
+            self._refused(ISSUE_BRIDGE_OTHER_INSTANCE, {"stored": stored})
         else:
             # 400 (with clashes), 413, 500 and anything else: shown until a catalog passes
             clashes = ", ".join(

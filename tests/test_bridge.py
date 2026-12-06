@@ -247,7 +247,7 @@ async def test_at_most_one_changed_catalog_every_5_seconds(
 async def test_catalog_being_applied(
     hass: HomeAssistant, bridge_hub: FakeBridgeHub, lamp: er.RegistryEntry
 ) -> None:
-    """12.1: 409 "catalog being applied" is sent again 2 s later, no repair."""
+    """12.1: 409 with reason "applying" is sent again 2 s later, no repair."""
     bridge_hub.applying = True
     entry = await set_up(hass, bridge_hub, lamp)
     await acked(entry)
@@ -286,7 +286,7 @@ async def test_auth_turned_off(
 async def test_another_instance_holds_the_hub(
     hass: HomeAssistant, bridge_hub: FakeBridgeHub, lamp: er.RegistryEntry
 ) -> None:
-    """12.1: 409 naming the stored instance; after a forget the catalog passes."""
+    """12.1: 409 with reason "instance" and the stored one; after a forget the catalog passes."""
     bridge_hub.instance, bridge_hub.instance_name = OTHER, "Cottage"
     old = {"name": "Old", "group": "light", "area": None, "commands": []}
     bridge_hub.ha_devices = {"x": {"id": "900", "names": {}, "entry": old}}
@@ -296,7 +296,8 @@ async def test_another_instance_holds_the_hub(
     assert issues(hass) == {ISSUE_BRIDGE_OTHER_INSTANCE}
     issue = ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_BRIDGE_OTHER_INSTANCE)
     assert issue is not None
-    assert "Cottage" in issue.translation_placeholders["error"]
+    assert issue.translation_placeholders["stored"] == f"Cottage ({OTHER})"
+    assert bridge_hub.answers[0]["reason"] == "instance"
     await bridge_hub.forget()
     await until(lambda: bridge_hub.answers[-1].get("ok") is True)
     await until(lambda: not issues(hass))
@@ -1093,4 +1094,27 @@ async def test_a_hung_call_does_not_block_the_device(
     later(hass, 10.1)
     await until(lambda: calls == ["turn_on", "turn_off"])
     release.set()
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_a_409_is_read_by_its_reason(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    bridge_transport: FakeTransport,
+    lamp: er.RegistryEntry,
+) -> None:
+    """12.2: the reason tells the two 409s apart, never the error text."""
+    bridge_transport.bridge_replies = [
+        {"type": "ack", "ok": False, "code": 409, "error": "catalog being applied"},
+    ]
+    entry = await set_up_fake(hass, mock_config_entry, lamp.id)
+    await until(lambda: issues(hass))
+    # Without a reason it is no retry, whatever the text says: a repair shows it
+    assert issues(hass) == {ISSUE_BRIDGE_REFUSED}
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_BRIDGE_REFUSED)
+    assert issue is not None
+    assert issue.translation_placeholders["error"] == "409: catalog being applied"
+    later(hass, 2.1)
+    await hass.async_block_till_done()
+    assert len(bridge_transport.bridge_requests) == 1
     await hass.config_entries.async_unload(entry.entry_id)

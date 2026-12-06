@@ -683,10 +683,12 @@ run as service calls. State reports (12.5, step 3) and the remote's part (step 2
 - **Names.** Device names follow Home Assistant, cleaned and cut to 63 bytes; two equal names get the area or a
   number. Command names are derived once and stored; a name the Hub kept (`keptNames`) is used from then on.
 - **Sending.** At every connect and after a registry change (gathered for 1 s). A changed catalog waits 5 s after
-  the previous changed one; `429` is sent again after `retry_after`, `409` "catalog being applied" after 2 s. `403`,
-  `409` for another instance, `400` (with the clashes), `413`, `500` and a frame over 65535 bytes raise one of three
-  repairs (`bridge_not_admin`, `bridge_other_instance`, `bridge_refused`) until a catalog passes. When the Hub's
-  status shows its instance forgotten, the catalog is sent again.
+  the previous changed one; `429` is sent again after `retry_after`, `409` with `"reason": "applying"` after 2 s, and
+  a catalog without an answer after 30 s, 5 s later, while the socket is up. `403`, `409` with `"reason":
+  "instance"`, `400` (with the clashes), `413`, `500`, a `409` without a known reason and a frame over 65535 bytes
+  raise one of three repairs (`bridge_not_admin`, `bridge_other_instance`, `bridge_refused`) until a catalog passes.
+  The two `409`s are told apart by `reason` only (`docs/API.md` at upstream 0c4b0a3a). When the Hub's status shows
+  its instance forgotten, the catalog is sent again.
 - **Commands.** One queue per device: commands run in the order received. Each gets one result, within 1.5 s of its
   arrival, "still running" after that while the call goes on. A `step` command still queued when its 1.5 s end is
   answered "device busy" and never runs: the Hub sends a held key's next tick once the previous one is answered, so

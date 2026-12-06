@@ -471,7 +471,7 @@
     },
     "bridge_other_instance": {
       "title": "{name} is the bridge of another Home Assistant",
-      "description": "The Hub keeps the devices of another Home Assistant instance and refused this one's: {error}. To move the Hub to this instance, use the Forget button for Home Assistant in the Hub's web UI (POST /api/ha-bridge/forget). This instance then sends its export again."
+      "description": "The Hub keeps the devices of the Home Assistant instance {stored} and refused this one's. To move the Hub to this instance, use the Forget button for Home Assistant in the Hub's web UI (POST /api/ha-bridge/forget). This instance then sends its export again."
     },
     "bridge_refused": {
       "title": "{name} refused the exported entities",
