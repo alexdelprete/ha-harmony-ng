@@ -105,6 +105,7 @@ def test_event_types_listed() -> None:
         "mqtt_status",
         "update_state",
         "sleep_timer",
+        "ha_bridge",
     } == EVENT_TYPES
 
 

@@ -10,6 +10,7 @@ from .models import (
     ActivityProgress,
     ActivityState,
     BtStatus,
+    HaBridgeStatus,
     IrSignal,
     JsonDict,
     RemoteButton,
@@ -117,6 +118,13 @@ class SleepTimerEvent(HubEvent):
 
 
 @dataclass(frozen=True, slots=True)
+class HaBridgeEvent(HubEvent):
+    """The Home Assistant bridge connected, left, changed its devices or was forgotten."""
+
+    status: HaBridgeStatus
+
+
+@dataclass(frozen=True, slots=True)
 class MqttStatusEvent(HubEvent):
     """The Hub's MQTT client connected, dropped, or its settings were saved."""
 
@@ -135,6 +143,7 @@ EVENT_IR_CAPTURE: Final = "ir_capture"
 EVENT_MQTT_STATUS: Final = "mqtt_status"
 EVENT_UPDATE_STATE: Final = "update_state"
 EVENT_SLEEP_TIMER: Final = "sleep_timer"
+EVENT_HA_BRIDGE: Final = "ha_bridge"
 
 
 def _activity_state(header: HubEvent, data: JsonDict) -> HubEvent:
@@ -202,6 +211,10 @@ def _update_state_event(header: HubEvent, data: JsonDict) -> HubEvent:
     )
 
 
+def _ha_bridge(header: HubEvent, data: JsonDict) -> HubEvent:
+    return HaBridgeEvent(header.type, header.seq, header.ts, status=HaBridgeStatus.from_json(data))
+
+
 def _sleep_timer(header: HubEvent, data: JsonDict) -> HubEvent:
     return SleepTimerEvent(header.type, header.seq, header.ts, timer=SleepTimer.from_json(data))
 
@@ -218,6 +231,7 @@ _PARSERS: Final[Mapping[str, Callable[[HubEvent, JsonDict], HubEvent]]] = {
     EVENT_MQTT_STATUS: _mqtt_status,
     EVENT_UPDATE_STATE: _update_state_event,
     EVENT_SLEEP_TIMER: _sleep_timer,
+    EVENT_HA_BRIDGE: _ha_bridge,
 }
 
 EVENT_TYPES: Final = frozenset(_PARSERS)

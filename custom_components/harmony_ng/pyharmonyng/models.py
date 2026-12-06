@@ -379,6 +379,8 @@ class Device:
     mqtt: bool = False
     """An MQTT-type device: the Hub sends its commands as MQTT messages and reports each one
     as a `button` event without a slot."""
+    ha_key: str | None = None
+    """The catalog key of a `HomeAssistant` device (API.md 12.3), None for other devices."""
 
     @classmethod
     def from_json(cls, data: JsonDict) -> Self:
@@ -400,6 +402,7 @@ class Device:
             control_port=_int(data, "controlPort", "control_port"),
             commands=names,
             mqtt=_is_mqtt_device(data),
+            ha_key=_opt_str(_dict(data, "ha"), "key"),
         )
 
     def has_command(self, command: str) -> bool:
@@ -663,6 +666,55 @@ class SleepTimer:
 
 
 @dataclass(frozen=True, slots=True)
+class HaBridgeStatus:
+    """The Home Assistant bridge as the Hub sees it (API.md 12.6)."""
+
+    connected: bool
+    instance: str | None
+    name: str | None
+    since: datetime | None
+    devices: int
+    not_exported: int
+
+    @classmethod
+    def from_json(cls, data: JsonDict) -> Self:
+        """Build from `GET /api/ha-bridge`, the snapshot's `ha_bridge` or its event."""
+        return cls(
+            connected=_bool(data, "connected"),
+            instance=_opt_str(data, "instance"),
+            name=_opt_str(data, "name"),
+            since=_opt_epoch(data, "since"),
+            devices=_int(data, "devices"),
+            not_exported=_int(data, "notExported"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class AuthInfo:
+    """Who the Hub takes the caller for (`GET /api/auth/me`)."""
+
+    auth_enabled: bool
+    authenticated: bool
+    username: str | None
+    role: str | None
+
+    @classmethod
+    def from_json(cls, data: JsonDict) -> Self:
+        """Build from the reply of `GET /api/auth/me`."""
+        return cls(
+            auth_enabled=_bool(data, "auth_enabled"),
+            authenticated=_bool(data, "authenticated"),
+            username=_opt_str(data, "username"),
+            role=_opt_str(data, "role"),
+        )
+
+    @property
+    def admin(self) -> bool:
+        """Return whether the caller has the admin role."""
+        return self.role == "admin"
+
+
+@dataclass(frozen=True, slots=True)
 class Snapshot:
     """Everything the Hub knows, sent after a WebSocket connect."""
 
@@ -676,6 +728,8 @@ class Snapshot:
     """True when events were missed since the previous connection."""
     sleep_timer: SleepTimer | None = None
     """The sleep timer's state; None on firmware without the timer (no `sleep_timer` key)."""
+    ha_bridge: HaBridgeStatus | None = None
+    """The Home Assistant bridge status; None on firmware without the bridge."""
 
     @classmethod
     def from_json(cls, data: JsonDict) -> Self:
@@ -696,6 +750,9 @@ class Snapshot:
             # The key is there (null while the Hub cannot report it) on firmware with the timer
             sleep_timer=(
                 SleepTimer.from_json(_dict(data, "sleep_timer")) if "sleep_timer" in data else None
+            ),
+            ha_bridge=(
+                HaBridgeStatus.from_json(_dict(data, "ha_bridge")) if "ha_bridge" in data else None
             ),
         )
 

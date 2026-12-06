@@ -1,0 +1,1 @@
+{"type": "ha_command", "requestId": "4f1c9a07", "ts": 1764770000, "device": "21", "deviceKey": "3f2a9c41d0b84e6f8a1b2c3d4e5f6071", "command": "Brightness", "commandKey": "brightness", "value": 0.6, "origin": "remote", "slot": 1}
