@@ -62,6 +62,13 @@
     "step": {
       "init": {
         "title": "Harmony NG options",
+        "menu_options": {
+          "settings": "Remote settings",
+          "export": "Export to Harmony-NG"
+        }
+      },
+      "settings": {
+        "title": "Harmony NG options",
         "data": {
           "default_activity": "Default activity",
           "delay_secs": "Delay between commands"
@@ -70,7 +77,27 @@
           "default_activity": "Activity started by remote.turn_on when none is given.",
           "delay_secs": "Seconds between the commands of one remote.send_command call."
         }
+      },
+      "export": {
+        "title": "Export to Harmony-NG",
+        "description": "Choose the Home Assistant entities the Hub gets as devices. Their commands can then be bound to remote keys and screen buttons, and be activity steps. Lights, switches, fans, covers and media players each become one Hub device; the scenes, scripts and buttons of an area become one device together. Remove an entity here to take it out of the Hub.",
+        "data": {
+          "export": "Entities"
+        },
+        "data_description": {
+          "export": "At most 64 Hub devices, and 24 scenes, scripts and buttons per area. A name may not be one the Hub already uses."
+        }
       }
+    },
+    "error": {
+      "export_refused": "The Hub cannot take this export: {problems}."
+    },
+    "abort": {
+      "not_loaded": "The Hub is not connected. Try again when the integration has loaded.",
+      "cannot_connect": "Failed to connect to the Hub.",
+      "bridge_firmware_too_old": "The Hub's firmware has no Home Assistant bridge yet. Update Harmony-NG on the Hub to export entities.",
+      "bridge_needs_admin": "Exporting entities needs the Personal Access Token of an admin account. Use Reconfigure on this entry to enter one.",
+      "bridge_auth_off": "Authentication is off on the Hub. The Hub takes exported entities only while authentication is on: turn it on in the Hub's web UI, then use Reconfigure on this entry to enter an admin's Personal Access Token."
     }
   },
   "selector": {

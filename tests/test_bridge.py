@@ -25,10 +25,11 @@ from custom_components.harmony_ng.const import (
     ISSUE_BRIDGE_OTHER_INSTANCE,
     ISSUE_BRIDGE_REFUSED,
 )
-from custom_components.harmony_ng.pyharmonyng import HarmonyNgConnectionError
+from custom_components.harmony_ng.pyharmonyng import AuthInfo, HarmonyNgConnectionError
 from homeassistant.components.media_player import MediaPlayerEntityFeature as Feature
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
     area_registry as ar,
@@ -130,6 +131,9 @@ async def test_nothing_without_an_export(
     assert not [r for r in bridge_hub.requests if r[1] == "/api/auth/me"]
     assert not bridge(entry).active
     assert bridge(entry)._unsub_listeners == []
+    # An empty export where the Hub holds nothing stays idle
+    bridge(entry).async_set_export([])
+    assert bridge(entry)._unsub_timer is None
     # The Hub's status still reaches the state, for diagnostics
     assert entry.runtime_data.coordinator.data.ha_bridge is not None
     await hass.config_entries.async_unload(entry.entry_id)
@@ -703,3 +707,149 @@ async def test_unload_with_a_command_running(
     await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
     assert bridge_transport.bridge_sent == []
+
+
+# The options step "Export to Harmony-NG"
+
+
+async def open_export(hass: HomeAssistant, entry: MockConfigEntry) -> dict[str, Any]:
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    return await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "export"}
+    )
+
+
+@pytest.fixture
+def admin_entry(mock_config_entry: MockConfigEntry) -> MockConfigEntry:
+    """The fixture Hub's entry, with a token."""
+    return MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=mock_config_entry.unique_id,
+        title=mock_config_entry.title,
+        data={**mock_config_entry.data, CONF_TOKEN: ADMIN_TOKEN},
+        version=1,
+        minor_version=2,
+    )
+
+
+async def test_export_step_needs_firmware_and_an_admin(
+    hass: HomeAssistant,
+    admin_entry: MockConfigEntry,
+    mock_config_entry: MockConfigEntry,
+    fake_transport: FakeTransport,
+) -> None:
+    """12.1: the firmware must have the bridge; the token must be an admin's, auth on."""
+    # Not loaded
+    admin_entry.add_to_hass(hass)
+    assert (await open_export(hass, admin_entry))["reason"] == "not_loaded"
+    assert await hass.config_entries.async_setup(admin_entry.entry_id)
+    await hass.async_block_till_done()
+    # Firmware without the bridge
+    assert (await open_export(hass, admin_entry))["reason"] == "bridge_firmware_too_old"
+    await hass.config_entries.async_unload(admin_entry.entry_id)
+
+
+@pytest.mark.parametrize(
+    ("token", "auth", "reason"),
+    [
+        (None, None, "bridge_needs_admin"),
+        (ADMIN_TOKEN, AuthInfo(auth_enabled=False, authenticated=False, username=None, role="admin"), "bridge_auth_off"),
+        (ADMIN_TOKEN, AuthInfo(auth_enabled=True, authenticated=True, username="u", role="user"), "bridge_needs_admin"),
+        (ADMIN_TOKEN, HarmonyNgConnectionError("down"), "cannot_connect"),
+    ],
+)  # fmt: skip
+async def test_export_step_refused(
+    hass: HomeAssistant,
+    admin_entry: MockConfigEntry,
+    bridge_transport: FakeTransport,
+    token: str | None,
+    auth: AuthInfo | Exception | None,
+    reason: str,
+) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=admin_entry.unique_id,
+        title=admin_entry.title,
+        data={**admin_entry.data, CONF_TOKEN: token},
+        version=1,
+        minor_version=2,
+    )
+    entry = await set_up_fake(hass, entry)
+    if isinstance(auth, Exception):
+        bridge_transport.errors["auth_me"] = auth
+    elif auth is not None:
+        bridge_transport.auth = auth
+    result = await open_export(hass, entry)
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == reason
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_export_step_checks_what_the_hub_would_refuse(
+    hass: HomeAssistant,
+    admin_entry: MockConfigEntry,
+    bridge_transport: FakeTransport,
+    lamp: er.RegistryEntry,
+) -> None:
+    """No unique id, this integration's own entities, what cannot be exported, size, names."""
+    entry = await set_up_fake(hass, admin_entry)
+    hass.states.async_set("light.yaml_only", "on")
+    own = next(
+        e.entity_id
+        for e in er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+        if e.domain == "button"
+    )
+    clash = add(hass, "switch.soundbar", name="SOUNDBAR")
+    bare = add(hass, "cover.bare")
+
+    async def problems(*entity_ids: str) -> str:
+        result = await open_export(hass, entry)
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {CONF_EXPORT: list(entity_ids)}
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["errors"] == {"base": "export_refused"}
+        return result["description_placeholders"]["problems"]
+
+    assert "light.yaml_only has no unique id" in await problems("light.yaml_only")
+    assert f"{own} belongs to this integration" in await problems(own)
+    assert await problems(bare.entity_id) == "cover.bare: offers no command"
+    assert await problems(clash.entity_id) == "SOUNDBAR is already a Hub device (Soundbar)"
+    with patch("custom_components.harmony_ng.config_flow.MAX_FRAME", 100):
+        assert "more than the 100 the Hub takes" in await problems(lamp.entity_id)
+    assert bridge_transport.bridge_requests == []
+    assert entry.options == {CONF_EXPORT: []}
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_export_step_sends_the_catalog_without_a_reload(
+    hass: HomeAssistant, bridge_hub: FakeBridgeHub, lamp: er.RegistryEntry
+) -> None:
+    """The chosen entities reach the Hub on the same connection; removing them takes them out."""
+    entry = await set_up(hass, bridge_hub)
+    runtime = entry.runtime_data
+    result = await open_export(hass, entry)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "export"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_EXPORT: [lamp.entity_id]}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options == {CONF_EXPORT: [lamp.id]}
+    await until(lambda: bridge_hub.answers)
+    assert bridge_hub.answers[0]["ok"] is True
+    await hass.async_block_till_done()
+    assert entry.runtime_data is runtime
+    assert bridge_hub.connections == 1
+    # The form shows the current export
+    result = await open_export(hass, entry)
+    schema = result["data_schema"]
+    assert schema is not None
+    (key,) = schema.schema
+    assert key.default() == [lamp.entity_id]
+    allow_change(entry, bridge_hub)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {CONF_EXPORT: []})
+    assert entry.options == {CONF_EXPORT: []}
+    await until(lambda: len(bridge_hub.answers) == 2)
+    assert bridge_hub.ha_devices == {}
+    await hass.config_entries.async_unload(entry.entry_id)

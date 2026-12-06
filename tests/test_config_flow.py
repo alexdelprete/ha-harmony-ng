@@ -298,9 +298,15 @@ async def test_reconfigure_flow(
 
 async def test_options_flow(hass: HomeAssistant, init_integration: MockConfigEntry) -> None:
     entry = init_integration
+    hass.config_entries.async_update_entry(entry, options={"export": ["abc"]})
     result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.MENU
+    assert result["menu_options"] == ["settings", "export"]
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "settings"}
+    )
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "init"
+    assert result["step_id"] == "settings"
     schema = result["data_schema"]
     assert schema is not None
     selector = next(value for key, value in schema.schema.items() if key == CONF_DEFAULT_ACTIVITY)
@@ -315,7 +321,12 @@ async def test_options_flow(hass: HomeAssistant, init_integration: MockConfigEnt
     )
     await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert entry.options == {CONF_DEFAULT_ACTIVITY: "Watch TV", CONF_DELAY_SECS: 0.2}
+    # The export stays as it was
+    assert entry.options == {
+        CONF_DEFAULT_ACTIVITY: "Watch TV",
+        CONF_DELAY_SECS: 0.2,
+        "export": ["abc"],
+    }
 
 
 async def test_options_flow_without_runtime(
@@ -323,6 +334,9 @@ async def test_options_flow_without_runtime(
 ) -> None:
     mock_config_entry.add_to_hass(hass)
     result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "settings"}
+    )
     assert result["type"] is FlowResultType.FORM
     schema = result["data_schema"]
     assert schema is not None
