@@ -990,6 +990,8 @@ async def test_a_retry_waits_for_retry_after(
     entry = await set_up_fake(hass, mock_config_entry, lamp.id)
     await until(lambda: bridge(entry).catalog is not None)
     the_bridge = bridge(entry)
+    # The Hub's retry_after is the only wait here, not the bridge's own 5 s
+    the_bridge._last_changed = None
     the_bridge._schedule(1.0)
     catalog = the_bridge.catalog
     assert catalog is not None
