@@ -222,7 +222,8 @@ and entities on the next update; a host or device the Hub adds does too. A remot
 or command the Hub no longer reports is removed with its entities, also when that happened while
 Home Assistant was not running. Nothing is removed while the Hub's RF or Bluetooth service is not
 running, so a restart of that service does not remove anything. A remote paired again later gets
-the entity ids, names and areas it had.
+the entity ids, names and areas it had. A remote that reports its unit id for the first time keeps
+its device and entities: they are re-keyed in place, also without a reload.
 
 Device information follows the Hub too: the Hub's firmware version after an update, a remote's
 firmware, model and name, and the name of a device renamed on the Hub appear on the next update.

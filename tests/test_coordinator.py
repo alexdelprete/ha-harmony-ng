@@ -145,8 +145,11 @@ async def test_remote_identity_migration(
     assert battery.unique_id == f"{fallback}_battery"
 
     fake_transport.snapshot = Snapshot.from_json(load_json("snapshot"))
+    connects = fake_transport.calls.count(("connect", ()))
     fake_transport.push(load_frames("ws_rf_status")[0])
     await hass.async_block_till_done()
+    # Re-keyed live (roadmap 4.8): no reload, so no new connection
+    assert fake_transport.calls.count(("connect", ())) == connects
 
     migrated = device_registry.async_get(device.id)
     assert migrated is not None

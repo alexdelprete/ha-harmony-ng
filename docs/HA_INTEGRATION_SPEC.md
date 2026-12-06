@@ -389,8 +389,10 @@ the child devices of configured devices the inventory no longer lists, the Bluet
 of hosts the Hub no longer lists and the command buttons of removed commands. It does so on every
 change of those lists and once after setup, for what changed while Home Assistant was down, and
 only from a complete report: remotes while the RF status says `running`, hosts while the Bluetooth
-status says running, devices from a fetched inventory. The fallback-to-unit-id migration keeps its
-re-key and reload; nothing is added or removed while that reload is pending. Setup runs the same
+status says running, devices from a fetched inventory. The fallback-to-unit-id migration re-keys
+without a reload since 0.1.17 (roadmap 4.8): the live entities take the unit id first, then the device
+identifier and the unique ids move in the registry, all before stale devices are looked for, so the remote
+keeps its device, entities and entity ids and never shows as gone. Setup runs the same
 migration before the platforms, so a unit id that arrived while Home Assistant was down re-keys the
 slot's device instead of leaving it to be removed as stale. A dynamic key whose
 entities are gone from the registry is forgotten, so a remote, host or device that comes back gets

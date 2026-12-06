@@ -14,8 +14,11 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.harmony_ng.const import DOMAIN
 from custom_components.harmony_ng.pyharmonyng import Inventory, Snapshot
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util import dt as dt_util
 
 from .conftest import HUB_ID, REMOTE_ID, FakeTransport
@@ -86,7 +89,7 @@ async def test_remote_unpaired_then_another_paired(
     assert set(devices) == {fallback}
     assert entity_count(hass, devices[fallback]) == ENTITIES_PER_REMOTE
 
-    # The unit id arrives: the slot's device is re-keyed and the entry reloads
+    # The unit id arrives: the slot's device and entities are re-keyed, without a reload
     snapshot = load_json("snapshot")
     snapshot["rf_status"]["slots"][0].update({"remote_id": ELITE_ID, **ELITE})
     fake_transport.snapshot = Snapshot.from_json(snapshot)
@@ -225,16 +228,63 @@ async def test_stale_registry_entries_removed_at_setup(
     assert set(remote_devices(hass, mock_config_entry)) == {REMOTE_ID}
 
 
-async def test_nothing_changes_while_a_reload_is_pending(
+async def test_unit_id_arrives_without_a_reload(
     hass: HomeAssistant, init_integration: MockConfigEntry, fake_transport: FakeTransport
 ) -> None:
-    """Remotes being re-keyed: the reload creates the entities, nothing is removed before."""
-    coordinator = init_integration.runtime_data.coordinator
-    coordinator.reload_pending = True
+    """Roadmap 4.8: the remote's live entities take its unit id; nothing reloads or flickers."""
+    fake_transport.push(rf_frame({"remote_id": None}))
+    await hass.async_block_till_done()
+    fallback = f"{HUB_ID}:slot1"
+    assert set(remote_devices(hass, init_integration)) == {fallback}
+    battery = er.async_get(hass).async_get(OLD_BATTERY)
+    assert battery is not None
+    assert battery.unique_id == f"{fallback}_battery"
+    entity_ids = {
+        e.entity_id
+        for e in er.async_entries_for_device(
+            er.async_get(hass), remote_devices(hass, init_integration)[fallback].id, True
+        )
+    }
+    states: list[str] = []
+    unsubscribe = async_track_state_change_event(
+        hass, list(entity_ids), lambda event: states.append(event.data["new_state"].state)
+    )
+    calls = len(fake_transport.calls)
+
+    fake_transport.push(rf_frame({"remote_id": REMOTE_ID}))
+    await hass.async_block_till_done()
+    unsubscribe()
+
+    # The same device and entities, under the unit id
+    devices = remote_devices(hass, init_integration)
+    assert set(devices) == {REMOTE_ID}
+    registry = er.async_get(hass)
+    assert {
+        e.entity_id for e in er.async_entries_for_device(registry, devices[REMOTE_ID].id, True)
+    } == entity_ids
+    entry = registry.async_get(OLD_BATTERY)
+    assert entry is not None
+    assert entry.unique_id == f"{REMOTE_ID}_battery"
+    assert hass.states.get(OLD_BATTERY).state == "87"
+    # No reload, no state that showed the remote as gone
+    assert ("connect", ()) not in fake_transport.calls[calls:]
+    assert init_integration.state is ConfigEntryState.LOADED
+    assert STATE_UNAVAILABLE not in states
+    # The live entities answer to the new key: a later swap in the slot still works
     fake_transport.push(rf_frame({"remote_id": ELITE_ID, **ELITE}))
     await hass.async_block_till_done()
+    assert set(remote_devices(hass, init_integration)) == {ELITE_ID}
+    assert hass.states.get(OLD_BATTERY) is None
+
+
+async def test_rekey_of_a_remote_a_platform_does_not_know(
+    hass: HomeAssistant, init_integration: MockConfigEntry
+) -> None:
+    """A platform without entities for that remote has nothing to re-key."""
+    coordinator = init_integration.runtime_data.coordinator
+    for listener in list(coordinator._rekey_listeners):
+        listener(f"{HUB_ID}:slot9", "20190101120000-000009")
     assert set(remote_devices(hass, init_integration)) == {REMOTE_ID}
-    assert er.async_get(hass).async_get(OLD_BATTERY) is not None
 
 
 async def test_unit_id_that_arrived_while_stopped_keeps_the_device(

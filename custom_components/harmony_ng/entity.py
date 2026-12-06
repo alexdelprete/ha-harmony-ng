@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 import logging
+from typing import cast
 
 from homeassistant.core import callback
 from homeassistant.helpers import entity_registry as er
@@ -73,6 +74,16 @@ class HarmonyNgEntity(CoordinatorEntity[HarmonyNgCoordinator]):
         )
 
     @callback
+    def async_rekey(self, old: str, new: str) -> None:
+        """Take the remote's new identifier: its unit id arrived (roadmap 4.8).
+
+        The registry entry is moved to the new unique id right after, with the same
+        entity id, so the entity stays as it is in Home Assistant.
+        """
+        self._remote = new
+        self._attr_unique_id = new + (self._attr_unique_id or "")[len(old) :]
+
+    @callback
     def async_entity_id_changed(self, old_entity_id: str) -> None:
         """Nothing here is keyed on the entity id; keep the in-place rename hook."""
         super().async_entity_id_changed(old_entity_id)
@@ -88,6 +99,8 @@ def async_add_dynamic_entities[T](
     async_add_entities: AddConfigEntryEntitiesCallback,
     keys: Callable[[HubState], Iterable[T]],
     factory: EntityFactory[T],
+    *,
+    rekey: bool = False,
 ) -> Callable[[], None]:
     """Add entities for every key the state reports, now and as new ones appear.
 
@@ -95,7 +108,8 @@ def async_add_dynamic_entities[T](
     configured at any time; this keeps the entity set in step without a reload.
     The coordinator removes what the Hub no longer reports; a key whose entities
     are gone from the registry is forgotten, so it gets new entities if it comes
-    back. Returns the unsubscribe callback for the coordinator listener.
+    back. With `rekey`, the keys are remote identifiers, and a remote whose unit id
+    arrives keeps its entities under the new key. Returns the unsubscribe callback.
     """
     known: dict[T, list[HarmonyNgEntity]] = {}
     entity_registry = er.async_get(coordinator.hass)
@@ -109,10 +123,17 @@ def async_add_dynamic_entities[T](
         )
 
     @callback
-    def _check() -> None:
-        if coordinator.reload_pending:
-            # Remotes are being re-keyed; the reload creates the entities
+    def _rekey(old: str, new: str) -> None:
+        # A remote's unit id arrived: its entities stay, under the new key
+        entities = known.pop(cast("T", old), None)
+        if entities is None:
             return
+        known[cast("T", new)] = entities
+        for entity in entities:
+            entity.async_rekey(old, new)
+
+    @callback
+    def _check() -> None:
         current = list(dict.fromkeys(keys(coordinator.data)))
         for key in [key for key in known if key not in current and _gone(known[key])]:
             del known[key]
@@ -127,7 +148,17 @@ def async_add_dynamic_entities[T](
             async_add_entities(entities)
 
     _check()
-    return coordinator.async_add_listener(_check)
+    unsubscribe_check = coordinator.async_add_listener(_check)
+    if not rekey:
+        return unsubscribe_check
+    unsubscribe_rekey = coordinator.async_add_rekey_listener(_rekey)
+
+    @callback
+    def unsubscribe() -> None:
+        unsubscribe_rekey()
+        unsubscribe_check()
+
+    return unsubscribe
 
 
 @callback
@@ -151,4 +182,5 @@ def async_add_remote_entities(
         async_add_entities,
         coordinator.remote_identities,
         _create,
+        rekey=True,
     )
