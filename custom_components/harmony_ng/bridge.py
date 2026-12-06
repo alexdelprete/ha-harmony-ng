@@ -49,6 +49,8 @@ APPLYING_RETRY: Final = 2.0
 """Seconds before sending again after 409 "catalog being applied"."""
 CATALOG_REPLY_WITHIN: Final = 30.0
 """Seconds to wait for the catalog's ack: the Hub answers once the catalog is applied."""
+QUEUE_WAIT: Final = 10.0
+"""Seconds a command waits for the device's previous one; a hung call does not block the rest."""
 ANSWER_WITHIN: Final = 1.5
 """Seconds from an `ha_command`'s arrival to its result (12.4); the Hub waits 2 s."""
 STILL_RUNNING: Final = "still running"
@@ -264,10 +266,22 @@ class HaBridge:
                 self._refused(ISSUE_BRIDGE_REFUSED, {"error": str(err)})
                 return
             except HarmonyNgError as err:
-                # The next connect sends it again
-                _LOGGER.debug("Catalog not sent: %s", err)
+                _LOGGER.debug("Catalog not answered: %s", err)
+                if self.transport.connected:
+                    # No reply but the socket is up (an ack later than the wait): the
+                    # Hub may already take this connection as the bridge, so send again
+                    self._retry_in(CATALOG_INTERVAL)
+                # Otherwise the next connect sends it
                 return
             await self._answer(catalog, body, reply)
+
+    @callback
+    def _retry_in(self, delay: float) -> None:
+        """Send again in `delay` seconds, not sooner: a change planned meanwhile waits too."""
+        if self._unsub_timer is not None:
+            self._unsub_timer()
+            self._unsub_timer = None
+        self._schedule(delay)
 
     def _interval_left(self) -> float:
         if self._last_changed is None:
@@ -288,10 +302,10 @@ class HaBridge:
         error = str(reply.get("error") or "")
         if code == 429:
             retry = reply.get("retry_after")
-            self._schedule(float(retry) if isinstance(retry, int | float) else CATALOG_INTERVAL)
+            self._retry_in(float(retry) if isinstance(retry, int | float) else CATALOG_INTERVAL)
             return
         if code == 409 and "being applied" in error:
-            self._schedule(APPLYING_RETRY)
+            self._retry_in(APPLYING_RETRY)
             return
         if code == 403:
             self._refused(ISSUE_BRIDGE_NOT_ADMIN, {})
@@ -320,8 +334,12 @@ class HaBridge:
             for item in reply.get("devices") or ()
             if isinstance(item, Mapping) and "key" in item and "deviceId" in item
         }
-        # 12.2: the Hub keeps a command's first name; use it from now on
-        names = catalog.names()
+        # 12.2: the Hub keeps a command's first name; use it from now on. The names of
+        # commands that left the export stay too: the Hub may keep those commands
+        # (exported: false), and their names may not be taken by another command
+        names = {key: dict(commands) for key, commands in self._names.items()}
+        for key, commands in catalog.names().items():
+            names.setdefault(key, {}).update(commands)
         for kept in reply.get("keptNames") or ():
             if isinstance(kept, Mapping) and kept.get("key") in names:
                 names[str(kept["key"])][str(kept.get("command"))] = str(kept.get("name"))
@@ -395,7 +413,7 @@ class HaBridge:
     ) -> None:
         """Run one command after the device's previous one (12.4: in the order received)."""
         if previous is not None:
-            await asyncio.wait([previous])
+            await asyncio.wait([previous], timeout=QUEUE_WAIT)
         if result.dropped:
             return
         result.started = True

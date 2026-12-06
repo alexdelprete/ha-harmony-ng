@@ -434,6 +434,7 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
 
         return remove
 
+    @callback
     def async_add_hub_button_listener(self, listener: ButtonListener) -> Callable[[], None]:
         """Subscribe to the keys that come from no RF remote (a Bluetooth remote's, say)."""
         self._hub_button_listeners.append(listener)

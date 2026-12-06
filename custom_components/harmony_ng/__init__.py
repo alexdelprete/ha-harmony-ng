@@ -112,6 +112,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: HarmonyNgConfigEntry) ->
     # The Home Assistant bridge (API.md 12): idle unless entities are exported
     bridge = HaBridge(hass, entry, coordinator.transport)
     await bridge.async_setup()
+    # Registered at once, so a setup that fails below stops the bridge too
+    entry.async_on_unload(bridge.async_stop)
     entry.runtime_data = HarmonyNgData(coordinator=coordinator, bridge=bridge)
 
     # The Hub device exists before any entity, so remotes can link to it by
@@ -128,7 +130,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: HarmonyNgConfigEntry) ->
     # From here on the coordinator refreshes it whenever the Hub reports a change
     coordinator.async_refresh_discovery_issue(coordinator.data.hub.ha_discovery)
     entry.async_on_unload(coordinator.async_add_connect_listener(bridge.async_connected))
-    entry.async_on_unload(bridge.async_stop)
     entry.async_on_unload(
         coordinator.async_add_listener(lambda: bridge.async_status(coordinator.data.ha_bridge))
     )

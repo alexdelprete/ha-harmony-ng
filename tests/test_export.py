@@ -316,6 +316,11 @@ async def test_stored_names_win(hass: HomeAssistant) -> None:
         (movie.id, "Movie", "Film"),
         (party.id, "Movie 2", "Movie"),
     }
+    # A name kept for a command that left the export stays taken
+    catalog = build(hass, party, names={key: {"0" * 32: "Movie"}})
+    device = catalog.device(key)
+    assert device is not None
+    assert [c.name for c in device.commands] == ["Movie 2"]
     light = add(hass, "light.lamp")
     catalog = build(hass, light, names={light.id: {"toggle": "Toggle"}})
     command = catalog.devices[0].command("toggle")

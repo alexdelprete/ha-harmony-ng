@@ -561,8 +561,9 @@ def _run_commands(
     for entry, _ in labelled[MAX_COMMANDS:]:
         left_out.append(LeftOut(entry.entity_id, f"more than {MAX_COMMANDS} in its area"))
     labelled = labelled[:MAX_COMMANDS]
-    # The names the Hub keeps come first; new ones may not take them (12.2)
-    taken = {stored[entry.id].casefold() for entry, _ in labelled if entry.id in stored}
+    # The names the Hub keeps come first, also those of commands that left the export:
+    # new ones may not take them (12.2)
+    taken = {name.casefold() for name in stored.values()}
     commands = []
     for entry, label in labelled:
         name = stored.get(entry.id) or _unique(label, taken)

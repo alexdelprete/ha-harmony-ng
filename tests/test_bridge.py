@@ -34,7 +34,7 @@ from homeassistant.components.media_player import MediaPlayerEntityFeature as Fe
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers import (
     area_registry as ar,
     device_registry as dr,
@@ -636,13 +636,25 @@ async def test_connection_lost_while_sending(
     lamp: er.RegistryEntry,
 ) -> None:
     """No answer: nothing is stored and no repair; the next connect sends it again."""
-    bridge_transport.bridge_replies = [HarmonyNgConnectionError("down")]
+    # No reply in time, the socket still up: sent again 5 s later
+    bridge_transport.bridge_replies = [
+        HarmonyNgConnectionError("ha_catalog: no reply within 30.0 s"),
+        HarmonyNgConnectionError("down"),
+    ]
     entry = await set_up_fake(hass, mock_config_entry, lamp.id)
     await until(lambda: bridge_transport.bridge_requests)
     assert bridge(entry).last_answer is None
     assert issues(hass) == set()
-    bridge_transport.restore()
+    later(hass, 5.1)
     await until(lambda: len(bridge_transport.bridge_requests) == 2)
+    # The socket dropped: nothing until the next connect
+    bridge_transport.drop()
+    await hass.async_block_till_done()
+    later(hass, 5.1)
+    await hass.async_block_till_done()
+    assert len(bridge_transport.bridge_requests) == 2
+    bridge_transport.restore()
+    await until(lambda: len(bridge_transport.bridge_requests) == 3)
     await until(lambda: bridge(entry).catalog is not None)
     await hass.config_entries.async_unload(entry.entry_id)
 
@@ -851,9 +863,10 @@ async def test_export_step_sends_the_catalog_without_a_reload(
     schema = result["data_schema"]
     assert schema is not None
     (key,) = schema.schema
-    assert key.default() == [lamp.entity_id]
+    assert key.description == {"suggested_value": [lamp.entity_id]}
+    # An emptied selector may send no value at all: that is an empty export
     allow_change(entry, bridge_hub)
-    result = await hass.config_entries.options.async_configure(result["flow_id"], {CONF_EXPORT: []})
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
     assert entry.options == {CONF_EXPORT: []}
     await until(lambda: len(bridge_hub.answers) == 2)
     assert bridge_hub.ha_devices == {}
@@ -965,3 +978,117 @@ def test_every_command_names_a_real_service() -> None:
             assert spec.service in declared[domain], (domain, spec.service)
     for domain, service in _RUN_SERVICE.items():
         assert service in declared[domain], (domain, service)
+
+
+async def test_a_retry_waits_for_retry_after(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    bridge_transport: FakeTransport,
+    lamp: er.RegistryEntry,
+) -> None:
+    """A change planned before a 429 waits for retry_after too, so no second 429 comes."""
+    entry = await set_up_fake(hass, mock_config_entry, lamp.id)
+    await until(lambda: bridge(entry).catalog is not None)
+    the_bridge = bridge(entry)
+    the_bridge._schedule(1.0)
+    catalog = the_bridge.catalog
+    assert catalog is not None
+    await the_bridge._answer(
+        catalog, catalog.to_json(), {"ok": False, "code": 429, "retry_after": 4}
+    )
+    sent = len(bridge_transport.bridge_requests)
+    er.async_get(hass).async_update_entity(lamp.entity_id, name="Desk lamp")
+    later(hass, 1.1)
+    await hass.async_block_till_done()
+    assert len(bridge_transport.bridge_requests) == sent
+    later(hass, 4.1)
+    await until(lambda: len(bridge_transport.bridge_requests) == sent + 1)
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_names_of_commands_that_left_stay_taken(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    bridge_transport: FakeTransport,
+) -> None:
+    """12.2: the Hub may keep a removed command and its name; a new one gets another name."""
+    movie = add(hass, "scene.movie", name="Movie", state="unknown")
+    film = add(hass, "script.film", name="Movie", state="off")
+    entry = await set_up_fake(hass, mock_config_entry, movie.id)
+    await until(lambda: bridge(entry).catalog is not None)
+    hass.config_entries.async_update_entry(entry, options={CONF_EXPORT: [film.id]})
+    bridge(entry)._last_changed = None
+    bridge(entry).async_set_export([film.id])
+    await until(lambda: len(bridge_transport.bridge_requests) == 2)
+    (device,) = bridge_transport.bridge_requests[1][1]["devices"]
+    assert [c["name"] for c in device["commands"]] == ["Movie 2"]
+    await until(lambda: bridge(entry)._names["area:none:run"].get(film.id) == "Movie 2")
+    assert bridge(entry)._names["area:none:run"][movie.id] == "Movie"
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_a_failed_setup_stops_the_bridge(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    bridge_transport: FakeTransport,
+    lamp: er.RegistryEntry,
+) -> None:
+    """The bridge's listeners go with a setup that fails after the bridge started."""
+    started: list[HaBridge] = []
+    setup = HaBridge.async_setup
+
+    async def keep(self: HaBridge) -> None:
+        started.append(self)
+        await setup(self)
+
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, options={CONF_EXPORT: [lamp.id]})
+    with (
+        patch.object(HaBridge, "async_setup", keep),
+        patch.object(
+            hass.config_entries,
+            "async_forward_entry_setups",
+            side_effect=ConfigEntryNotReady("platforms"),
+        ),
+    ):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+    (the_bridge,) = started
+    assert the_bridge._unsub_listeners == []
+    assert bridge_transport.on_bridge_frame is None
+
+
+async def test_a_hung_call_does_not_block_the_device(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    bridge_transport: FakeTransport,
+    lamp: er.RegistryEntry,
+) -> None:
+    """A command waits at most 10 s for the device's previous one."""
+    release = asyncio.Event()
+    calls: list[str] = []
+
+    async def hung(call: ServiceCall) -> None:
+        calls.append(call.service)
+        await release.wait()
+
+    async def quick(call: ServiceCall) -> None:
+        calls.append(call.service)
+
+    hass.services.async_register("light", "turn_on", hung)
+    hass.services.async_register("light", "turn_off", quick)
+    entry = await set_up_fake(hass, mock_config_entry, lamp.id)
+    await until(lambda: bridge(entry).catalog is not None)
+    for request_id, command in (("aaaa1111", "on"), ("bbbb2222", "off")):
+        bridge_transport.on_bridge_frame(
+            {"type": "ha_command", "requestId": request_id, "deviceKey": lamp.id,
+             "commandKey": command}
+        )  # fmt: skip
+    await until(lambda: calls == ["turn_on"])
+    later(hass, 1.6)
+    await until(lambda: len(bridge_transport.bridge_sent) == 2)
+    assert {f["error"] for f in bridge_transport.bridge_sent} == {"still running"}
+    later(hass, 10.1)
+    await until(lambda: calls == ["turn_on", "turn_off"])
+    release.set()
+    await hass.config_entries.async_unload(entry.entry_id)

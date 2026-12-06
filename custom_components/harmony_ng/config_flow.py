@@ -366,9 +366,10 @@ class HarmonyNgOptionsFlow(OptionsFlowWithReload):
         ]
         schema = probatio.Schema(
             {
-                probatio.Optional(CONF_EXPORT, default=current): EntitySelector(
-                    EntitySelectorConfig(domain=list(EXPORT_DOMAINS), multiple=True)
-                )
+                # A suggested value, not a default: an emptied field must save no entity
+                probatio.Optional(
+                    CONF_EXPORT, description={"suggested_value": current}
+                ): EntitySelector(EntitySelectorConfig(domain=list(EXPORT_DOMAINS), multiple=True))
             }
         )
         return self.async_show_form(
