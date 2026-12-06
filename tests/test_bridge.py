@@ -1,0 +1,705 @@
+"""The Home Assistant bridge end to end: the real transport against the fake bridge Hub.
+
+Every rule of Harmony-NG docs/API.md section 12 that the integration must follow has a
+test here; the catalog's fields are tested in test_export.py.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from dataclasses import replace
+from datetime import timedelta
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed, async_mock_service
+
+from custom_components.harmony_ng.bridge import HaBridge
+from custom_components.harmony_ng.const import (
+    CONF_EXPORT,
+    CONF_TOKEN,
+    DOMAIN,
+    ISSUE_BRIDGE_NOT_ADMIN,
+    ISSUE_BRIDGE_OTHER_INSTANCE,
+    ISSUE_BRIDGE_REFUSED,
+)
+from custom_components.harmony_ng.pyharmonyng import HarmonyNgConnectionError
+from homeassistant.components.media_player import MediaPlayerEntityFeature as Feature
+from homeassistant.const import CONF_HOST, CONF_PORT
+from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import (
+    area_registry as ar,
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
+from homeassistant.util import dt as dt_util
+
+from .bridge_hub import ADMIN_TOKEN, USER_TOKEN, FakeBridgeHub
+from .conftest import HUB_ID, FakeTransport
+from .test_export import add
+
+OTHER = "0123456789abcdef0123456789abcdef"
+WAIT = 5.0
+
+
+async def until(condition: Callable[[], Any]) -> None:
+    """Wait for something the Hub or the integration does on the socket."""
+    async with asyncio.timeout(WAIT):
+        while not condition():  # noqa: ASYNC110
+            await asyncio.sleep(0.01)
+
+
+def later(hass: HomeAssistant, seconds: float) -> None:
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=seconds))
+
+
+async def set_up(
+    hass: HomeAssistant,
+    hub: FakeBridgeHub,
+    *exported: er.RegistryEntry,
+    token: str | None = ADMIN_TOKEN,
+) -> MockConfigEntry:
+    """Add an entry for the fake Hub exporting `exported`, and set it up."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=HUB_ID,
+        title="Living Room Hub",
+        data={CONF_HOST: hub.host, CONF_PORT: hub.port, CONF_TOKEN: token},
+        options={CONF_EXPORT: [e.id for e in exported]} if exported else {},
+        version=1,
+        minor_version=2,
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+def bridge(entry: MockConfigEntry) -> HaBridge:
+    return entry.runtime_data.bridge
+
+
+async def acked(entry: MockConfigEntry) -> None:
+    """Wait until the integration has read the Hub's answer to its first catalog."""
+    await until(lambda: bridge(entry).last_answer is not None)
+
+
+def allow_change(entry: MockConfigEntry, hub: FakeBridgeHub) -> None:
+    """Let the next changed catalog through at once: 5 s have passed on both sides."""
+    bridge(entry)._last_changed = None
+    hub.last_changed_at = None
+
+
+def issues(hass: HomeAssistant) -> set[str]:
+    return {issue_id for (domain, issue_id) in ir.async_get(hass).issues if domain == DOMAIN} & {
+        ISSUE_BRIDGE_NOT_ADMIN,
+        ISSUE_BRIDGE_OTHER_INSTANCE,
+        ISSUE_BRIDGE_REFUSED,
+    }
+
+
+@pytest.fixture
+def lamp(hass: HomeAssistant) -> er.RegistryEntry:
+    area = ar.async_get(hass).async_create("Living room")
+    return add(
+        hass,
+        "light.lamp",
+        name="Lamp",
+        area_id=area.id,
+        capabilities={"supported_color_modes": ["brightness"]},
+    )
+
+
+# Nothing changes for users who do not export
+
+
+async def test_nothing_without_an_export(
+    hass: HomeAssistant, bridge_hub: FakeBridgeHub, lamp: er.RegistryEntry
+) -> None:
+    """No catalog, no request, no new connection, no new entity or device."""
+    entry = await set_up(hass, bridge_hub)
+    await asyncio.sleep(0.05)
+    later(hass, 10)
+    await hass.async_block_till_done()
+    assert bridge_hub.catalogs == []
+    assert bridge_hub.connections == 1
+    assert not [r for r in bridge_hub.requests if r[1] == "/api/auth/me"]
+    assert not bridge(entry).active
+    assert bridge(entry)._unsub_listeners == []
+    # The Hub's status still reaches the state, for diagnostics
+    assert entry.runtime_data.coordinator.data.ha_bridge is not None
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_no_catalog_without_the_capability(
+    hass: HomeAssistant, lamp: er.RegistryEntry, socket_enabled: None
+) -> None:
+    """12: firmware without `ha_bridge` gets no catalog, whatever is exported."""
+    hub = FakeBridgeHub(capability=False)
+    await hub.start()
+    try:
+        entry = await set_up(hass, hub, lamp)
+        await asyncio.sleep(0.05)
+        assert hub.catalogs == []
+        assert entry.runtime_data.coordinator.data.ha_bridge is None
+        await hass.config_entries.async_unload(entry.entry_id)
+    finally:
+        await hub.close()
+
+
+# 12.1 and 12.2: the catalog
+
+
+async def test_catalog_at_every_connect(
+    hass: HomeAssistant, bridge_hub: FakeBridgeHub, lamp: er.RegistryEntry
+) -> None:
+    """12.2: sent at every connect; 12.1: the reconnected socket takes the place back."""
+    entry = await set_up(hass, bridge_hub, lamp)
+    await acked(entry)
+    assert bridge_hub.answers[0]["ok"] is True
+    catalog = bridge_hub.catalogs[0]
+    assert catalog["instance"] == await bridge(entry).async_instance()
+    assert [d["key"] for d in catalog["devices"]] == [lamp.id]
+    await until(lambda: bridge(entry).device_ids)
+    assert bridge(entry).device_ids == {lamp.id: bridge_hub.ha_devices[lamp.id]["id"]}
+    # 12.6: the status event reaches the state
+    await until(lambda: (s := entry.runtime_data.coordinator.data.ha_bridge) and s.connected)
+    assert entry.runtime_data.coordinator.data.ha_bridge.devices == 1
+    first = bridge_hub.bridge
+    await bridge_hub.drop_clients()
+    await until(lambda: len(bridge_hub.catalogs) == 2)
+    await until(lambda: bridge_hub.bridge is not None and bridge_hub.bridge is not first)
+    assert bridge_hub.answers[1]["changed"] is False
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_a_change_sends_a_new_catalog(
+    hass: HomeAssistant, bridge_hub: FakeBridgeHub, lamp: er.RegistryEntry
+) -> None:
+    """A rename is sent once, gathered; an entity id change only moves the commands."""
+    entry = await set_up(hass, bridge_hub, lamp)
+    await acked(entry)
+    allow_change(entry, bridge_hub)
+    registry = er.async_get(hass)
+    registry.async_update_entity(lamp.entity_id, name="Reading lamp")
+    registry.async_update_entity(lamp.entity_id, name="Reading light")
+    await hass.async_block_till_done()
+    later(hass, 1.1)
+    await until(lambda: len(bridge_hub.catalogs) == 2)
+    assert bridge_hub.catalogs[1]["devices"][0]["name"] == "Reading light"
+    # A new entity id changes nothing the Hub sees
+    registry.async_update_entity(lamp.entity_id, new_entity_id="light.reading")
+    hass.states.async_set("light.reading", "on")
+    await hass.async_block_till_done()
+    later(hass, 1.1)
+    await until(lambda: bridge(entry).catalog.devices[0].commands[0].entity_id == "light.reading")
+    assert len(bridge_hub.catalogs) == 2
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_at_most_one_changed_catalog_every_5_seconds(
+    hass: HomeAssistant, bridge_hub: FakeBridgeHub, lamp: er.RegistryEntry
+) -> None:
+    """12.1: a change within 5 s of the last one waits; a 429 is retried after retry_after."""
+    entry = await set_up(hass, bridge_hub, lamp)
+    await acked(entry)
+    bridge_hub.last_changed_at = None
+    now = [1000.0]
+    bridge(entry)._clock = lambda: now[0]
+    bridge(entry)._last_changed = now[0]
+    er.async_get(hass).async_update_entity(lamp.entity_id, name="Desk lamp")
+    later(hass, 1.1)
+    await hass.async_block_till_done()
+    await asyncio.sleep(0.05)
+    assert len(bridge_hub.catalogs) == 1  # waits for the rest of the 5 s
+    now[0] += 5
+    later(hass, 6)
+    await until(lambda: len(bridge_hub.catalogs) == 2)
+    assert bridge_hub.answers[-1]["changed"] is True
+    # The Hub's own clock says it is too soon: 429 with retry_after, then again
+    bridge(entry)._last_changed = None
+    bridge_hub.last_changed_at = bridge_hub.clock()
+    er.async_get(hass).async_update_entity(lamp.entity_id, name="Desk light")
+    later(hass, 7.5)
+    await until(lambda: len(bridge_hub.answers) == 3)
+    assert bridge_hub.answers[-1]["code"] == 429
+    assert bridge(entry).last_answer["code"] == 429
+    bridge_hub.last_changed_at = None
+    later(hass, 7.5 + bridge_hub.answers[-1]["retry_after"] + 0.1)
+    await until(lambda: len(bridge_hub.answers) == 4)
+    assert bridge_hub.answers[-1]["ok"] is True
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_catalog_being_applied(
+    hass: HomeAssistant, bridge_hub: FakeBridgeHub, lamp: er.RegistryEntry
+) -> None:
+    """12.1: 409 "catalog being applied" is sent again 2 s later, no repair."""
+    bridge_hub.applying = True
+    entry = await set_up(hass, bridge_hub, lamp)
+    await acked(entry)
+    assert bridge_hub.answers[0]["code"] == 409
+    assert issues(hass) == set()
+    bridge_hub.applying = False
+    later(hass, 2.1)
+    await until(lambda: len(bridge_hub.answers) == 2)
+    assert bridge_hub.answers[1]["ok"] is True
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize("token", [USER_TOKEN, None])
+async def test_not_an_admin(
+    hass: HomeAssistant, bridge_hub: FakeBridgeHub, lamp: er.RegistryEntry, token: str | None
+) -> None:
+    """12.1: 403 for a user token or none; a repair says so."""
+    entry = await set_up(hass, bridge_hub, lamp, token=token)
+    await acked(entry)
+    await until(lambda: issues(hass))
+    assert issues(hass) == {ISSUE_BRIDGE_NOT_ADMIN}
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_auth_turned_off(
+    hass: HomeAssistant, bridge_hub: FakeBridgeHub, lamp: er.RegistryEntry
+) -> None:
+    """12.1: any catalog while authentication is off is refused 403."""
+    bridge_hub.auth_enabled = False
+    entry = await set_up(hass, bridge_hub, lamp)
+    await until(lambda: issues(hass))
+    assert issues(hass) == {ISSUE_BRIDGE_NOT_ADMIN}
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_another_instance_holds_the_hub(
+    hass: HomeAssistant, bridge_hub: FakeBridgeHub, lamp: er.RegistryEntry
+) -> None:
+    """12.1: 409 naming the stored instance; after a forget the catalog passes."""
+    bridge_hub.instance, bridge_hub.instance_name = OTHER, "Cottage"
+    old = {"name": "Old", "group": "light", "area": None, "commands": []}
+    bridge_hub.ha_devices = {"x": {"id": "900", "names": {}, "entry": old}}
+    bridge_hub._refresh_snapshot()
+    entry = await set_up(hass, bridge_hub, lamp)
+    await until(lambda: issues(hass))
+    assert issues(hass) == {ISSUE_BRIDGE_OTHER_INSTANCE}
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_BRIDGE_OTHER_INSTANCE)
+    assert issue is not None
+    assert "Cottage" in issue.translation_placeholders["error"]
+    await bridge_hub.forget()
+    await until(lambda: bridge_hub.answers[-1].get("ok") is True)
+    await until(lambda: not issues(hass))
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_refusals_raise_a_repair_until_a_catalog_passes(
+    hass: HomeAssistant, bridge_hub: FakeBridgeHub
+) -> None:
+    """12.2: 400 with every clash, 413 and 500; the repair goes with the next accepted one."""
+    tv = add(hass, "switch.tv", name="lg oled tv")
+    entry = await set_up(hass, bridge_hub, tv)
+    await until(lambda: issues(hass))
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_BRIDGE_REFUSED)
+    assert issue is not None
+    assert "LG OLED TV" not in issue.translation_placeholders["error"]
+    assert "lg oled tv (Hub device 70321456)" in issue.translation_placeholders["error"]
+    for flag, code in (("store_too_large", 413), ("store_full", 500)):
+        setattr(bridge_hub, flag, True)
+        allow_change(entry, bridge_hub)
+        er.async_get(hass).async_update_entity(tv.entity_id, name=f"Telly {code}")
+        later(hass, 1.1)
+        await until(lambda code=code: bridge_hub.answers[-1].get("code") == code)
+        await until(
+            lambda code=code: (
+                str(code)
+                in ir.async_get(hass)
+                .async_get_issue(DOMAIN, ISSUE_BRIDGE_REFUSED)
+                .translation_placeholders["error"]
+            )
+        )
+        setattr(bridge_hub, flag, False)
+    allow_change(entry, bridge_hub)
+    er.async_get(hass).async_update_entity(tv.entity_id, name="Telly")
+    later(hass, 1.1)
+    await until(lambda: bridge_hub.answers[-1].get("ok") is True)
+    await until(lambda: not issues(hass))
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_never_a_frame_too_large(
+    hass: HomeAssistant, bridge_hub: FakeBridgeHub, lamp: er.RegistryEntry
+) -> None:
+    """12.2 Size: a catalog over the limit is not sent; a repair says why."""
+    with patch("custom_components.harmony_ng.bridge.MAX_FRAME", 100):
+        entry = await set_up(hass, bridge_hub, lamp)
+        await until(lambda: issues(hass))
+    assert issues(hass) == {ISSUE_BRIDGE_REFUSED}
+    assert bridge_hub.catalogs == []
+    assert bridge_hub.connections == 1
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_kept_names(
+    hass: HomeAssistant, bridge_hub: FakeBridgeHub, lamp: er.RegistryEntry
+) -> None:
+    """12.2: a name the Hub kept is used from then on, and stored."""
+    entry = await set_up(hass, bridge_hub, lamp)
+    await acked(entry)
+    await hass.config_entries.async_unload(entry.entry_id)
+    # As if the Hub had stored another name first (a restored backup, 12.2)
+    bridge_hub.ha_devices[lamp.id]["names"]["toggle"] = "Toggle"
+    await hass.config_entries.async_setup(entry.entry_id)
+    await until(lambda: len(bridge_hub.answers) == 2)
+    assert bridge_hub.answers[1]["keptNames"] == [
+        {"key": lamp.id, "command": "toggle", "name": "Toggle", "sent": "PowerToggle"}
+    ]
+    await until(lambda: bridge(entry).catalog.devices[0].commands[0].name == "Toggle")
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await until(lambda: len(bridge_hub.answers) == 3)
+    assert bridge_hub.catalogs[2]["devices"][0]["commands"][0]["name"] == "Toggle"
+    assert bridge_hub.answers[2]["keptNames"] == []
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_an_empty_export_takes_everything_out(
+    hass: HomeAssistant, bridge_hub: FakeBridgeHub, lamp: er.RegistryEntry
+) -> None:
+    """12.2: an empty list takes every entry out; after that the bridge is idle again."""
+    entry = await set_up(hass, bridge_hub, lamp)
+    await acked(entry)
+    allow_change(entry, bridge_hub)
+    # As the options flow does: the options, then the bridge
+    hass.config_entries.async_update_entry(entry, options={CONF_EXPORT: []})
+    bridge(entry).async_set_export([])
+    await until(lambda: len(bridge_hub.answers) == 2)
+    assert bridge_hub.catalogs[1]["devices"] == []
+    assert bridge_hub.ha_devices == {}
+    await until(lambda: not bridge(entry).active)
+    await bridge_hub.drop_clients()
+    await until(lambda: bridge_hub.connections == 2)
+    await asyncio.sleep(0.05)
+    assert len(bridge_hub.catalogs) == 2
+    await hass.config_entries.async_unload(entry.entry_id)
+    # Stored: a restart stays idle too
+    await hass.config_entries.async_setup(entry.entry_id)
+    await asyncio.sleep(0.05)
+    assert len(bridge_hub.catalogs) == 2
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_exported_devices_are_not_hub_devices_here(
+    hass: HomeAssistant, bridge_hub: FakeBridgeHub, lamp: er.RegistryEntry
+) -> None:
+    """12.3: the Hub lists them in its inventory; they get no device or entity here."""
+    entry = await set_up(hass, bridge_hub, lamp)
+    await acked(entry)
+    coordinator = entry.runtime_data.coordinator
+    await coordinator.async_refresh()
+    device_id = bridge_hub.ha_devices[lamp.id]["id"]
+    assert coordinator.data.inventory.device(device_id) is None
+    assert coordinator.data.inventory.devices
+    assert (
+        dr.async_get(hass).async_get_device_by_identifier(
+            (DOMAIN, coordinator.child_identifier(device_id)), entry.entry_id
+        )
+        is None
+    )
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+# 12.4: commands
+
+
+async def test_commands_call_services(
+    hass: HomeAssistant, bridge_hub: FakeBridgeHub, lamp: er.RegistryEntry
+) -> None:
+    """Every kind: a button, a switch, a slider value, a select value, a grouped scene."""
+    tv = add(
+        hass,
+        "media_player.tv",
+        features=Feature.TURN_ON | Feature.SELECT_SOURCE | Feature.VOLUME_MUTE,
+        capabilities={"source_list": ["HDMI 1", "HDMI 2"]},
+    )
+    movie = add(hass, "scene.movie", name="Movie", state="unknown")
+    hass.states.async_set("media_player.tv", "on", {"is_volume_muted": False})
+    calls: dict[str, list[ServiceCall]] = {
+        f"{domain}.{service}": async_mock_service(hass, domain, service)
+        for domain, service in (
+            ("light", "toggle"),
+            ("light", "turn_on"),
+            ("media_player", "select_source"),
+            ("media_player", "volume_mute"),
+            ("scene", "turn_on"),
+        )
+    }
+    entry = await set_up(hass, bridge_hub, lamp, tv, movie)
+    await acked(entry)
+    assert (await bridge_hub.command(lamp.id, "toggle")) == {
+        "action": "ha_command_result",
+        "requestId": bridge_hub.results[-1]["requestId"],
+        "ok": True,
+    }
+    assert calls["light.toggle"][0].data == {"entity_id": "light.lamp"}
+    assert (await bridge_hub.command(lamp.id, "brightness", value=0.6))["ok"] is True
+    assert calls["light.turn_on"][0].data["brightness_pct"] == 60
+    assert (await bridge_hub.command(tv.id, "input", value="HDMI 2"))["ok"] is True
+    assert calls["media_player.select_source"][0].data["source"] == "HDMI 2"
+    assert (await bridge_hub.command(tv.id, "mute"))["ok"] is True
+    assert calls["media_player.volume_mute"][0].data["is_volume_muted"] is True
+    scenes = next(key for key in bridge_hub.ha_devices if key.startswith("area:"))
+    assert (await bridge_hub.command(scenes, movie.id, origin="remote"))["ok"] is True
+    assert calls["scene.turn_on"][0].data == {"entity_id": "scene.movie"}
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_command_errors(
+    hass: HomeAssistant, bridge_hub: FakeBridgeHub, lamp: er.RegistryEntry
+) -> None:
+    """12.4: ok false with an error; every command gets its one answer."""
+    async_mock_service(hass, "light", "turn_on", raise_exception=HomeAssistantError("bulb gone"))
+    entry = await set_up(hass, bridge_hub, lamp)
+    await acked(entry)
+
+    async def error(device: str, command: str, value: Any = None) -> str:
+        if device not in bridge_hub.ha_devices:
+            bridge_hub.ha_devices[device] = {"id": "999", "names": {}, "entry": {}}
+        result = await bridge_hub.command(device, command, value=value)
+        assert result is not None
+        assert result["ok"] is False
+        return result["error"]
+
+    assert await error(lamp.id, "on") == "bulb gone"
+    assert await error(lamp.id, "brightness", 7) == "value out of range"
+    assert await error(lamp.id, "brightness") == "value out of range"
+    assert await error(lamp.id, "nope") == "command nope of Lamp is not exported"
+    assert await error("ghost", "on") == "device ghost is not exported"
+    # No toggle service registered: Home Assistant's own error
+    assert "light.toggle" in await error(lamp.id, "toggle")
+    hass.states.async_set("light.lamp", "unavailable")
+    assert await error(lamp.id, "on") == "Entity light.lamp is unavailable"
+    hass.states.async_remove("light.lamp")
+    assert await error(lamp.id, "on") == "Entity light.lamp not found"
+    assert len(bridge_hub.results) == 8
+    assert bridge_hub.late_results == []
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_one_device_in_order_answered_within_1_5_s(
+    hass: HomeAssistant, bridge_hub: FakeBridgeHub, lamp: er.RegistryEntry
+) -> None:
+    """12.4: a device's commands run one after the other; a slow one answers "still running"."""
+    desk = add(hass, "switch.desk")
+    release = asyncio.Event()
+    order: list[str] = []
+
+    async def slow(call: ServiceCall) -> None:
+        order.append(f"start {call.service}")
+        await release.wait()
+        order.append(f"end {call.service}")
+
+    async def quick(call: ServiceCall) -> None:
+        order.append(f"{call.domain} {call.service}")
+
+    hass.services.async_register("light", "turn_on", slow)
+    hass.services.async_register("light", "turn_off", quick)
+    hass.services.async_register("switch", "turn_on", quick)
+    entry = await set_up(hass, bridge_hub, lamp, desk)
+    await acked(entry)
+    # The fake waits longer than the Hub's 2 s: time is moved by hand below
+    first = asyncio.create_task(bridge_hub.command(lamp.id, "on", wait=30))
+    await until(lambda: order == ["start turn_on"])
+    # Another device does not wait
+    assert (await bridge_hub.command(desk.id, "on"))["ok"] is True
+    assert order == ["start turn_on", "switch turn_on"]
+    later(hass, 1.6)
+    late = await first
+    assert late is not None
+    assert (late["ok"], late["error"]) == (False, "still running")
+    # The call goes on; the device's next command waits for it
+    second = asyncio.create_task(bridge_hub.command(lamp.id, "off", wait=30))
+    third = asyncio.create_task(bridge_hub.command(lamp.id, "off", wait=30))
+    await asyncio.sleep(0.05)
+    assert order == ["start turn_on", "switch turn_on"]
+    release.set()
+    assert (await second)["ok"] is True
+    assert (await third)["ok"] is True
+    assert order == [
+        "start turn_on",
+        "switch turn_on",
+        "end turn_on",
+        "light turn_off",
+        "light turn_off",
+    ]
+    # A command waiting behind a slow one is answered within 1.5 s of its arrival too
+    release.clear()
+    slow_again = asyncio.create_task(bridge_hub.command(lamp.id, "on", wait=30))
+    queued = asyncio.create_task(bridge_hub.command(lamp.id, "off", wait=30))
+    await until(lambda: order[-1] == "start turn_on")
+    await asyncio.sleep(0.05)
+    later(hass, 1.6)
+    assert (await slow_again)["error"] == "still running"
+    assert (await queued)["error"] == "still running"
+    release.set()
+    await until(lambda: order[-1] == "light turn_off")
+    # The slow call's own result is never sent: one answer per command
+    assert bridge_hub.late_results == []
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_a_result_for_a_bridge_that_left(
+    hass: HomeAssistant, bridge_hub: FakeBridgeHub, lamp: er.RegistryEntry
+) -> None:
+    """12.5: the Hub answers 503 itself; the late result is dropped quietly."""
+    release = asyncio.Event()
+
+    async def slow(_: ServiceCall) -> None:
+        await release.wait()
+
+    hass.services.async_register("light", "turn_on", slow)
+    entry = await set_up(hass, bridge_hub, lamp)
+    await acked(entry)
+    waiting = asyncio.create_task(bridge_hub.command(lamp.id, "on"))
+    await asyncio.sleep(0.05)
+    await bridge_hub.drop_clients()
+    assert (await waiting)["code"] == 503
+    later(hass, 1.6)
+    release.set()
+    await hass.async_block_till_done()
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_frames_after_unload_are_ignored(
+    hass: HomeAssistant, bridge_hub: FakeBridgeHub, lamp: er.RegistryEntry
+) -> None:
+    """Unloading stops the bridge: no handler, no timer, no listener."""
+    entry = await set_up(hass, bridge_hub, lamp)
+    await acked(entry)
+    the_bridge = bridge(entry)
+    await hass.config_entries.async_unload(entry.entry_id)
+    assert the_bridge._unsub_listeners == []
+    the_bridge._handle_frame({"type": "ha_command"})
+    the_bridge._handle_frame({"type": "other"})
+
+
+async def test_removing_the_entry_drops_the_store(
+    hass: HomeAssistant, bridge_hub: FakeBridgeHub, lamp: er.RegistryEntry, hass_storage: dict
+) -> None:
+    entry = await set_up(hass, bridge_hub, lamp)
+    await acked(entry)
+    key = f"{DOMAIN}.bridge.{entry.entry_id}"
+    await until(lambda: key in hass_storage)
+    assert hass_storage[key]["data"]["hub_holds"] is True
+    await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert key not in hass_storage
+
+
+# The same bridge on the fake transport: answers a real Hub does not give easily
+
+
+@pytest.fixture
+def bridge_transport(fake_transport: FakeTransport) -> FakeTransport:
+    """The fake transport of a Hub with the `ha_bridge` capability."""
+    hub = fake_transport.snapshot.hub
+    fake_transport.snapshot = replace(
+        fake_transport.snapshot, hub=replace(hub, capabilities=hub.capabilities | {"ha_bridge"})
+    )
+    return fake_transport
+
+
+async def set_up_fake(
+    hass: HomeAssistant, entry: MockConfigEntry, *exported: str
+) -> MockConfigEntry:
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(entry, options={CONF_EXPORT: list(exported)})
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+async def test_connection_lost_while_sending(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    bridge_transport: FakeTransport,
+    lamp: er.RegistryEntry,
+) -> None:
+    """No answer: nothing is stored and no repair; the next connect sends it again."""
+    bridge_transport.bridge_replies = [HarmonyNgConnectionError("down")]
+    entry = await set_up_fake(hass, mock_config_entry, lamp.id)
+    await until(lambda: bridge_transport.bridge_requests)
+    assert bridge(entry).last_answer is None
+    assert issues(hass) == set()
+    bridge_transport.restore()
+    await until(lambda: len(bridge_transport.bridge_requests) == 2)
+    await until(lambda: bridge(entry).catalog is not None)
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_odd_answers(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    bridge_transport: FakeTransport,
+    lamp: er.RegistryEntry,
+) -> None:
+    """A 429 without retry_after waits 5 s; malformed kept names are skipped."""
+    bridge_transport.bridge_replies = [
+        {"type": "ack", "ok": False, "code": 429, "error": "too soon"},
+        {
+            "type": "ack",
+            "ok": True,
+            "changed": True,
+            "devices": [{"key": lamp.id, "deviceId": "21"}, {"key": "no id"}],
+            "keptNames": [{"key": "ghost", "command": "on", "name": "X"}, "junk"],
+        },
+    ]
+    entry = await set_up_fake(hass, mock_config_entry, lamp.id)
+    await until(lambda: bridge(entry).last_answer)
+    later(hass, 5.1)
+    await until(lambda: bridge(entry).catalog is not None)
+    assert bridge(entry).device_ids == {lamp.id: "21"}
+    assert "ghost" not in bridge(entry)._names
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_entities_left_out(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    bridge_transport: FakeTransport,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An export of nothing the Hub can take sends nothing while the Hub holds nothing."""
+    entry = await set_up_fake(hass, mock_config_entry, "0" * 32)
+    await until(lambda: bridge(entry).left_out)
+    assert "is not exported to the Hub: not in the entity registry" in caplog.text
+    assert bridge_transport.bridge_requests == []
+    with pytest.raises(RuntimeError):
+        HaBridge(hass, entry, bridge_transport).build()
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_unload_with_a_command_running(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    bridge_transport: FakeTransport,
+    lamp: er.RegistryEntry,
+) -> None:
+    """Unloading cancels the running command and its 1.5 s timer; nothing is sent after."""
+    release = asyncio.Event()
+
+    async def slow(_: ServiceCall) -> None:
+        await release.wait()
+
+    hass.services.async_register("light", "turn_on", slow)
+    entry = await set_up_fake(hass, mock_config_entry, lamp.id)
+    await until(lambda: bridge(entry).catalog is not None)
+    bridge_transport.on_bridge_frame(
+        {"type": "ha_command", "requestId": "abcd1234", "deviceKey": lamp.id, "commandKey": "on"}
+    )
+    bridge_transport.on_bridge_frame({"type": "ha_command", "deviceKey": lamp.id})
+    await asyncio.sleep(0.01)
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert bridge_transport.bridge_sent == []

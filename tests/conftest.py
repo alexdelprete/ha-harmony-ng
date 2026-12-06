@@ -7,7 +7,7 @@ pytest-homeassistant.
 
 from __future__ import annotations
 
-from collections.abc import Generator, Sequence
+from collections.abc import AsyncGenerator, Generator, Mapping, Sequence
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -17,6 +17,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from custom_components.harmony_ng.const import CONF_TOKEN, DOMAIN
 from custom_components.harmony_ng.pyharmonyng import (
     Activity,
+    AuthInfo,
     CommandAction,
     HelpResult,
     Inventory,
@@ -28,6 +29,7 @@ from custom_components.harmony_ng.pyharmonyng import (
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
 
+from .bridge_hub import FakeBridgeHub
 from .pyharmonyng.conftest import load_frames, load_json
 
 HUB_ID = "20140101120000-000001"
@@ -59,6 +61,12 @@ class FakeTransport:
         self.on_event: Any = None
         self.on_connection: Any = None
         self.on_snapshot: Any = None
+        self.on_bridge_frame: Any = None
+        self.auth = AuthInfo(auth_enabled=True, authenticated=True, username="ha", role="admin")
+        # Replies to bridge requests, one per request; an ok ack when empty
+        self.bridge_replies: list[Mapping[str, Any] | Exception] = []
+        self.bridge_requests: list[tuple[str, Mapping[str, Any]]] = []
+        self.bridge_sent: list[Mapping[str, Any]] = []
 
     @property
     def hub_id(self) -> str | None:
@@ -79,6 +87,28 @@ class FakeTransport:
 
     def set_token(self, token: str | None) -> None:
         self.calls.append(("set_token", (token,)))
+
+    def set_bridge_handler(self, handler: Any) -> None:
+        self.on_bridge_frame = handler
+
+    async def auth_me(self) -> AuthInfo:
+        self._record("auth_me")
+        return self.auth
+
+    async def bridge_request(
+        self, action: str, fields: Mapping[str, Any], *, reply_within: float, max_bytes: int
+    ) -> Mapping[str, Any]:
+        self.bridge_requests.append((action, fields))
+        if self.bridge_replies:
+            reply = self.bridge_replies.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+        return {"type": "ack", "action": action, "ok": True, "changed": True,
+                "devices": [], "keptNames": []}  # fmt: skip
+
+    async def bridge_send(self, frame: Mapping[str, Any]) -> None:
+        self.bridge_sent.append(frame)
 
     async def connect(self) -> Snapshot:
         self.calls.append(("connect", ()))
@@ -244,3 +274,14 @@ def mock_setup_entry() -> Generator[AsyncMock]:
     """Skip the integration setup in config flow tests."""
     with patch("custom_components.harmony_ng.async_setup_entry", return_value=None) as mocked:
         yield mocked
+
+
+@pytest.fixture
+async def bridge_hub(socket_enabled: None) -> AsyncGenerator[FakeBridgeHub]:
+    """A running fake Hub with the Home Assistant bridge of API.md section 12."""
+    hub = FakeBridgeHub()
+    await hub.start()
+    try:
+        yield hub
+    finally:
+        await hub.close()

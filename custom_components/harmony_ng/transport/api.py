@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
+from typing import Any
 
 import aiohttp
 
 from custom_components.harmony_ng.pyharmonyng import (
     Activity,
+    AuthInfo,
     CommandAction,
     HarmonyNgClient,
     HarmonyNgConnectionError,
@@ -21,7 +23,7 @@ from custom_components.harmony_ng.pyharmonyng import (
     UpdateStatus,
 )
 
-from . import ConnectionCallback, EventCallback, SnapshotCallback
+from . import BridgeFrameCallback, ConnectionCallback, EventCallback, SnapshotCallback
 
 
 class ApiTransport:
@@ -46,6 +48,7 @@ class ApiTransport:
         self._on_event: EventCallback | None = None
         self._on_connection: ConnectionCallback | None = None
         self._on_snapshot: SnapshotCallback | None = None
+        self._on_bridge_frame: BridgeFrameCallback | None = None
 
     @property
     def hub_id(self) -> str | None:
@@ -91,6 +94,34 @@ class ApiTransport:
         if self._listener is not None:
             self._listener.set_token(token)
 
+    def set_bridge_handler(self, handler: BridgeFrameCallback | None) -> None:
+        """Receive the bridge's frames from now on; None drops them."""
+        self._on_bridge_frame = handler
+
+    def _bridge_frame(self, frame: Mapping[str, Any]) -> None:
+        if self._on_bridge_frame is not None:
+            self._on_bridge_frame(frame)
+
+    async def auth_me(self) -> AuthInfo:
+        """Return who the token is, over REST."""
+        return await self._client.get_auth_me()
+
+    async def bridge_request(
+        self, action: str, fields: Mapping[str, Any], *, reply_within: float, max_bytes: int
+    ) -> Mapping[str, Any]:
+        """Send a bridge request on the socket; the bridge is a WebSocket client (12.1)."""
+        if self._listener is None:
+            raise HarmonyNgConnectionError("the WebSocket is not connected")
+        return await self._listener.request(
+            action, fields, reply_within=reply_within, max_bytes=max_bytes
+        )
+
+    async def bridge_send(self, frame: Mapping[str, Any]) -> None:
+        """Send a frame without a reply on the socket."""
+        if self._listener is None:
+            raise HarmonyNgConnectionError("the WebSocket is not connected")
+        await self._listener.send_frame(frame)
+
     async def connect(self) -> Snapshot:
         """Read the status, then open the WebSocket and return its snapshot."""
         self._status = await self._client.get_status()
@@ -104,6 +135,7 @@ class ApiTransport:
             on_event=self._on_event,
             on_connection=self._on_connection,
             on_snapshot=self._on_snapshot,
+            on_bridge_frame=self._bridge_frame,
         )
         snapshot = await listener.start()
         self._listener = listener

@@ -482,7 +482,10 @@ class FakeBridgeHub(FakeHub):
         self.since = None
         self.ha_devices = {}
         if self.bridge is not None:
+            # Its leaving sends the status
             await self.bridge.close()
+        else:
+            await self._status_changed()
 
 
 def _normal(device: Mapping[str, Any], names: Mapping[str, str]) -> Any:

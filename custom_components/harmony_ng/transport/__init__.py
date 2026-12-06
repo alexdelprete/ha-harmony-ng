@@ -7,11 +7,12 @@ library's exceptions and feeds the library's event objects.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
-from typing import Protocol
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any, Protocol
 
 from custom_components.harmony_ng.pyharmonyng import (
     Activity,
+    AuthInfo,
     CommandAction,
     HelpResult,
     HubEvent,
@@ -24,6 +25,7 @@ from custom_components.harmony_ng.pyharmonyng import (
 type EventCallback = Callable[[HubEvent], None]
 type ConnectionCallback = Callable[[bool], None]
 type SnapshotCallback = Callable[[Snapshot], None]
+type BridgeFrameCallback = Callable[[Mapping[str, Any]], None]
 
 
 class HarmonyNgTransport(Protocol):
@@ -52,6 +54,20 @@ class HarmonyNgTransport(Protocol):
 
     def set_token(self, token: str | None) -> None:
         """Use another credential from now on."""
+
+    def set_bridge_handler(self, handler: BridgeFrameCallback | None) -> None:
+        """Receive the frames the Hub sends only to the bridge (`ha_command`, API.md 12.4)."""
+
+    async def auth_me(self) -> AuthInfo:
+        """Return who the credential is and whether authentication is on."""
+
+    async def bridge_request(
+        self, action: str, fields: Mapping[str, Any], *, reply_within: float, max_bytes: int
+    ) -> Mapping[str, Any]:
+        """Send a bridge request on the socket and return the Hub's reply, a refusal included."""
+
+    async def bridge_send(self, frame: Mapping[str, Any]) -> None:
+        """Send a frame the Hub does not answer (`ha_command_result`)."""
 
     async def connect(self) -> Snapshot:
         """Validate the Hub, open the push channel and return the first snapshot."""

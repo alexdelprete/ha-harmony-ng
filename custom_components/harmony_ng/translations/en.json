@@ -437,6 +437,18 @@
     "kernel_incomplete": {
       "title": "{name}: the firmware update did not finish",
       "description": "The last firmware update could not write the Hub's system kernel, so the Hub may not start again after a restart. Run the update again from the Hub's firmware update entity and do not restart or unplug the Hub before it has finished."
+    },
+    "bridge_not_admin": {
+      "title": "{name} does not take Home Assistant as its bridge",
+      "description": "The Hub refused the entities exported to it: only a connection with the token of an admin account, while authentication is on, can be the Home Assistant bridge. Turn authentication on in the Hub's web UI, or use Reconfigure on this entry to enter the Personal Access Token of an admin account."
+    },
+    "bridge_other_instance": {
+      "title": "{name} is the bridge of another Home Assistant",
+      "description": "The Hub keeps the devices of another Home Assistant instance and refused this one's: {error}. To move the Hub to this instance, use Forget in the Home Assistant section of the Hub's web UI (POST /api/ha-bridge/forget). This instance then sends its export again."
+    },
+    "bridge_refused": {
+      "title": "{name} refused the exported entities",
+      "description": "The Hub did not take the entities exported to it, and keeps what it had: {error}. For a name already in use on the Hub, rename the entity in Home Assistant or the Hub device. The export is sent again with the next change."
     }
   }
 }

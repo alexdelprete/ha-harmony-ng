@@ -36,6 +36,8 @@ CONF_DEFAULT_ACTIVITY: Final = "default_activity"
 CONF_DELAY_SECS: Final = "delay_secs"
 DEFAULT_DELAY_SECS: Final = 0.4
 PREVIOUS_ACTIVITY: Final = "previous"
+# The entity registry ids exported to the Hub (the Home Assistant bridge, API.md 12)
+CONF_EXPORT: Final = "export"
 
 ZEROCONF_TYPE: Final = "_harmony-ng._tcp.local."
 TXT_ID: Final = "id"
@@ -49,6 +51,9 @@ ISSUE_LEGACY_ENABLED: Final = "legacy_enabled"
 ISSUE_HOST_MISSING: Final = "host_missing"
 ISSUE_MQTT_DISCOVERY_ORPHANS: Final = "mqtt_discovery_orphans"
 ISSUE_KERNEL_INCOMPLETE: Final = "kernel_incomplete"
+ISSUE_BRIDGE_NOT_ADMIN: Final = "bridge_not_admin"
+ISSUE_BRIDGE_OTHER_INSTANCE: Final = "bridge_other_instance"
+ISSUE_BRIDGE_REFUSED: Final = "bridge_refused"
 
 # Services
 SERVICE_IR_SEND: Final = "ir_send"

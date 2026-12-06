@@ -22,12 +22,21 @@ async def async_get_config_entry_diagnostics(
         # Loaded without a host: nothing but the entry to show
         return {"entry": async_redact_data(entry.as_dict(), TO_REDACT), "state": None}
     coordinator = entry.runtime_data.coordinator
+    bridge = entry.runtime_data.bridge
     state = coordinator.data
     return {
         "entry": async_redact_data(entry.as_dict(), TO_REDACT),
         "connected": coordinator.transport.connected,
         "capabilities": sorted(coordinator.transport.capabilities),
         "state": async_redact_data(_to_plain(state), TO_REDACT) if state is not None else None,
+        # The Hub's side is `state.ha_bridge` (API.md 12.6); this is the integration's
+        "bridge": {
+            "exported": len(bridge.export),
+            "devices": len(bridge.catalog.devices) if bridge.catalog else 0,
+            "device_ids": bridge.device_ids,
+            "left_out": [_to_plain(left) for left in bridge.left_out],
+            "last_answer": bridge.last_answer,
+        },
     }
 
 

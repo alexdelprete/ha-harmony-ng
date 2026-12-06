@@ -8,28 +8,16 @@ frames.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator
 import copy
 import json
 from typing import Any
 
 import aiohttp
-import pytest
 
 from .bridge_hub import ADMIN_TOKEN, NOT_CONNECTED, USER_TOKEN, FakeBridgeHub
 from .pyharmonyng.conftest import load_frames, load_json
 
 OTHER = "0123456789abcdef0123456789abcdef"
-
-
-@pytest.fixture
-async def bridge_hub(socket_enabled: None) -> AsyncGenerator[FakeBridgeHub]:
-    hub = FakeBridgeHub()
-    await hub.start()
-    try:
-        yield hub
-    finally:
-        await hub.close()
 
 
 async def connect(
