@@ -359,9 +359,12 @@ class HaBridge:
             stored = f"{reply.get('name')} ({reply.get('instance')})"
             self._refused(ISSUE_BRIDGE_OTHER_INSTANCE, {"stored": stored})
         else:
-            # 400 (with clashes), 413, 500 and anything else: shown until a catalog passes
+            # 400 (with clashes), 413, 500 and anything else: shown until a catalog passes.
+            # A clash's device is null when it is a new entry of the same catalog (12.2)
             clashes = ", ".join(
-                f"{clash.get('name')} (Hub device {clash.get('device')})"
+                f"{clash.get('name')} (Hub device {clash['device']})"
+                if clash.get("device") is not None
+                else f"{clash.get('name')} (the id of a new device)"
                 for clash in reply.get("clashes") or ()
                 if isinstance(clash, Mapping)
             )

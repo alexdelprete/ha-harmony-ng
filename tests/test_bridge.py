@@ -338,6 +338,25 @@ async def test_refusals_raise_a_repair_until_a_catalog_passes(
     await hass.config_entries.async_unload(entry.entry_id)
 
 
+async def test_a_clash_with_a_new_device(hass: HomeAssistant, bridge_hub: FakeBridgeHub) -> None:
+    """12.2: a name equal to the id a new entry will get; that clash's device is null."""
+    first = bridge_hub.next_id
+    # In the catalog's order the three are new devices `first`, `first + 1` and `first + 2`
+    number = add(hass, "switch.number", name=str(first + 2))
+    radio = add(hass, "switch.radio", name="Radio")
+    zed = add(hass, "switch.zed", name="Zed")
+    entry = await set_up(hass, bridge_hub, number, radio, zed)
+    await until(lambda: issues(hass))
+    assert bridge_hub.answers[-1]["clashes"] == [
+        {"key": number.id, "name": str(first + 2), "device": None}
+    ]
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_BRIDGE_REFUSED)
+    assert issue is not None
+    assert f"{first + 2} (the id of a new device)" in issue.translation_placeholders["error"]
+    assert "None" not in issue.translation_placeholders["error"]
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
 async def test_never_a_frame_too_large(
     hass: HomeAssistant, bridge_hub: FakeBridgeHub, lamp: er.RegistryEntry
 ) -> None:
