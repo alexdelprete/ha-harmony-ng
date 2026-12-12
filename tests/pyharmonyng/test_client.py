@@ -14,7 +14,6 @@ from custom_components.harmony_ng.pyharmonyng import (
     HarmonyNgClient,
     HarmonyNgConnectionError,
     HarmonyNgUnsupportedError,
-    KeyAction,
 )
 
 from .conftest import FakeHub, load_json
@@ -135,8 +134,6 @@ async def test_commands(client: HarmonyNgClient, hub: FakeHub) -> None:
     await client.cancel_activity()
     await client.send_command("70321456", "VolumeUp")
     await client.send_command("70321456", "VolumeUp", port=2, repeats=3)
-    await client.bt_key("KEY_ENTER")
-    await client.bt_key("KEY_UP", action=KeyAction.DOWN, target="AA:BB:CC:DD:EE:FF")
     await client.rf_wake(1)
     await client.rf_sleep(0)
     await client.push_config()
@@ -150,12 +147,6 @@ async def test_commands(client: HarmonyNgClient, hub: FakeHub) -> None:
             "POST",
             "/api/ir-send",
             {"deviceId": "70321456", "command": "VolumeUp", "repeats": 3, "port": 2},
-        ),
-        ("POST", "/api/bt-key", {"key": "KEY_ENTER", "keyAction": "tap"}),
-        (
-            "POST",
-            "/api/bt-key",
-            {"key": "KEY_UP", "keyAction": "down", "target": "AA:BB:CC:DD:EE:FF"},
         ),
         ("POST", "/api/rf/wake?slot=1", {}),
         ("POST", "/api/rf/sleep?slot=0", {}),

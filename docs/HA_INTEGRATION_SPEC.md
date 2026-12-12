@@ -90,8 +90,6 @@ class HarmonyNgClient:
                            port: int | None = None, repeats: int = 1) -> None   # one tap
     async def ir_raw(self, frequency: int, timings: Sequence[int], *, port: int = 7,
                      repeats: int = 1) -> None
-    async def bt_key(self, key: str, *, action: KeyAction = KeyAction.TAP,
-                     target: str | None = None) -> None
     async def rf_wake(self, slot: int) -> None
     async def rf_sleep(self, slot: int) -> None
     async def push_config(self) -> None                  # "sync remotes"
