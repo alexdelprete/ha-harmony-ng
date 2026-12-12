@@ -98,6 +98,12 @@ class ApiTransport:
         """Receive the bridge's frames from now on; None drops them."""
         self._on_bridge_frame = handler
 
+    def _snapshot(self, snapshot: Snapshot) -> None:
+        """Keep the hub status of every reconnect: a Hub updated meanwhile has new capabilities."""
+        self._status = snapshot.hub
+        if self._on_snapshot is not None:
+            self._on_snapshot(snapshot)
+
     def _bridge_frame(self, frame: Mapping[str, Any]) -> None:
         if self._on_bridge_frame is not None:
             self._on_bridge_frame(frame)
@@ -134,7 +140,7 @@ class ApiTransport:
             token=self._token,
             on_event=self._on_event,
             on_connection=self._on_connection,
-            on_snapshot=self._on_snapshot,
+            on_snapshot=self._snapshot,
             on_bridge_frame=self._bridge_frame,
         )
         snapshot = await listener.start()
