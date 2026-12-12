@@ -734,6 +734,33 @@ async def test_state_step_maps_and_reports(
     await hass.config_entries.async_unload(entry.entry_id)
 
 
+async def test_state_step_with_two_devices_of_one_name(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    reports_transport: FakeTransport,
+    tv: er.RegistryEntry,
+) -> None:
+    """The Hub keeps no device name unique: a shared name takes the ids, each its own field."""
+    reports_transport.inventory = replace(
+        reports_transport.inventory,
+        devices=tuple(
+            replace(d, state_source="ha", name="LG OLED TV") if d.id == SOUNDBAR else d
+            for d in reports_transport.inventory.devices
+        ),
+    )
+    bar = add(hass, "switch.soundbar", name="Soundbar")
+    entry = await set_up_fake(hass, mock_config_entry, {})
+    result = await open_state(hass, entry)
+    first, second = f"LG OLED TV ({TV})", f"LG OLED TV ({SOUNDBAR})"
+    assert [str(key) for key in result["data_schema"].schema] == [first, second]
+    done = await hass.config_entries.options.async_configure(
+        result["flow_id"], {first: tv.entity_id, second: bar.entity_id}
+    )
+    assert done["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options[CONF_STATE_ENTITIES] == {TV: tv.id, SOUNDBAR: bar.id}
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
 async def test_an_unanswered_report_is_sent_again(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,

@@ -711,10 +711,11 @@ run as service calls. State reports (12.5, step 3) and the remote's part (step 2
 The integration reports the state of Home Assistant entities to the Hub, as Harmony-NG `docs/API.md` 13.4 describes
 (firmware PR 436, capability `device_state_reports`). `report.py` holds the mapping and the reporter.
 
-- **Devices.** Exported devices (section 12) report their entity's state: on a Hub that takes reports, the catalog
-  marks every per-entity device `"state": true`, never a grouped device. Plain Hub devices whose `stateSource` is `ha`
-  report the entity chosen in the options step "Report state to Harmony-NG" (options `state_entities`: Hub device id
-  to entity registry id). A mapped device whose `stateSource` is no longer `ha`, or whose entity is gone, is left out.
+- **Devices.** Exported devices (section 12) report their entity's state: on a Hub that takes reports, the catalog marks
+  every per-entity device `"state": true`, never a grouped device. Plain Hub devices whose `stateSource` is `ha` report
+  the entity chosen in the options step "Report state to Harmony-NG" (options `state_entities`: Hub device id to entity
+  registry id). Each device's field is its name; the Hub keeps no name unique, so a name two devices share shows their
+  ids too. A mapped device whose `stateSource` is no longer `ha`, or whose entity is gone, is left out.
 - **Mapping.** `power` follows a closed list: `standby` and `off` are `off`; `idle`, `playing`, `paused` and `on` are
   `on`; anything else is `unknown`. `unavailable`, or a missing entity, is `available: false`. A media player gives
   `input` (its `source`), `volume`, `muted`, `playing` and `app` (`app_name`, else `media_title`); lights, fans and

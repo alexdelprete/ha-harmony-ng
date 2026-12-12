@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping
 import logging
 from typing import TYPE_CHECKING, Any, Final
@@ -48,6 +49,7 @@ from .pyharmonyng import (
     CAP_DEVICE_STATE_REPORTS,
     CAP_HA_BRIDGE,
     MIN_API_VERSION,
+    Device,
     HarmonyNgApiError,
     HarmonyNgAuthError,
     HarmonyNgClient,
@@ -400,14 +402,23 @@ class HarmonyNgOptionsFlow(OptionsFlowWithReload):
         ]
         if not devices:
             return self.async_abort(reason="state_no_device")
+        # The field of each device is its name; the Hub does not keep names unique, so a
+        # name two devices share takes their ids too
+        counts = Counter(device.name for device in devices)
+        labels: dict[str, Device] = {}
+        for device in devices:
+            label = device.name
+            if counts[label] > 1 or label in labels:
+                label = f"{device.name} ({device.id})"
+            labels[label] = device
         registry = er.async_get(self.hass)
         errors: dict[str, str] = {}
         placeholders = {"problems": ""}
         if user_input is not None:
             mapping: dict[str, str] = {}
             problems: list[str] = []
-            for device in devices:
-                entity_id = user_input.get(device.name)
+            for label, device in labels.items():
+                entity_id = user_input.get(label)
                 if not entity_id:
                     continue
                 entity = registry.async_get(entity_id)
@@ -427,16 +438,16 @@ class HarmonyNgOptionsFlow(OptionsFlowWithReload):
                 return self.async_create_entry(data={**entry.options, CONF_STATE_ENTITIES: mapping})
         current = entry.options.get(CONF_STATE_ENTITIES, {})
         fields: dict[Any, Any] = {}
-        for device in devices:
+        for label, device in labels.items():
             entity_id = (
                 er.async_resolve_entity_id(registry, current[device.id])
                 if device.id in current
                 else None
             )
             key = (
-                probatio.Optional(device.name, description={"suggested_value": entity_id})
+                probatio.Optional(label, description={"suggested_value": entity_id})
                 if entity_id
-                else probatio.Optional(device.name)
+                else probatio.Optional(label)
             )
             fields[key] = EntitySelector(EntitySelectorConfig(domain=list(STATE_DOMAINS)))
         return self.async_show_form(
