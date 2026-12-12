@@ -6,6 +6,7 @@ the ones the Hub's activity engine uses (orchestrator_queue.c, orch_build_steps)
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -317,6 +318,49 @@ async def test_turn_on_and_off(
     fake_transport.errors["send_step"] = HarmonyNgConnectionError("down")
     with pytest.raises(HomeAssistantError):
         await call(SERVICE_TURN_ON, SOUNDBAR_POWER)
+
+
+@enabled
+async def test_a_toggle_just_sent_is_not_sent_again(
+    hass: HomeAssistant, init_integration: MockConfigEntry, fake_transport: FakeTransport
+) -> None:
+    """Two calls before the Hub shows the first toggle send it once; it counts 10 s at most."""
+    clock = [1000.0]
+
+    async def turn_on() -> None:
+        await hass.services.async_call(
+            SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: TV_POWER}, blocking=True
+        )
+
+    with patch("custom_components.harmony_ng.switch.monotonic", lambda: clock[0]):
+        push_state(fake_transport, state_entry(TV, "off"))
+        await hass.async_block_till_done()
+        await asyncio.gather(turn_on(), turn_on())
+        assert fake_transport.commands() == [step(TV, "PowerToggle")]
+        # The Hub has not shown it yet: still sent once
+        await turn_on()
+        assert len(fake_transport.commands()) == 1
+        # It never showed it: after 10 s the toggle is sent again
+        clock[0] += 10
+        await turn_on()
+        assert len(fake_transport.commands()) == 2
+        # Shown on, then off by another remote: a new toggle goes out at once
+        push_state(fake_transport, state_entry(TV, "on"))
+        await hass.async_block_till_done()
+        push_state(fake_transport, state_entry(TV, "off"))
+        await hass.async_block_till_done()
+        await turn_on()
+        assert len(fake_transport.commands()) == 3
+        # A toggle that failed does not count
+        fake_transport.errors["send_step"] = HarmonyNgApiError("Command not found")
+        push_state(fake_transport, state_entry(TV, "off"))
+        await hass.async_block_till_done()
+        clock[0] += 10
+        with pytest.raises(HomeAssistantError):
+            await turn_on()
+        del fake_transport.errors["send_step"]
+        await turn_on()
+        assert len(fake_transport.commands()) == 5
 
 
 @enabled

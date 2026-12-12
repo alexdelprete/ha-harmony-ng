@@ -737,6 +737,9 @@ with the inventory, and are fed by the device state the Hub publishes (Harmony-N
 - **Toggles.** The toggle fallback (`PowerToggle` or `Power`, no sequence) is sent only when the
   known state differs (design section 5.3); with an unknown state it is sent, as the Hub does. A
   toggle inside a power sequence is always sent, as the activity engine sends a sequence whole.
+  A toggle just sent counts as the device's power until the Hub shows the result, for 10 s at
+  most, so a second call meanwhile does not toggle the device back. Calls on one switch run one
+  after the other; different devices power up side by side (`PARALLEL_UPDATES = 0`).
 - **Differences from the Hub.** There is no API route that powers one device yet, so the
   integration sends the steps itself, and: it does not close the device's Bluetooth link after
   powering it off, as the activity engine does; the `interDeviceDelay` and the warm-up

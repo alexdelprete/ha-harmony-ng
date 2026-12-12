@@ -24,7 +24,7 @@ DEVICE_INPUT_DESCRIPTION = SelectEntityDescription(
     key="device_input", entity_registry_enabled_default=False
 )
 
-PARALLEL_UPDATES = 1
+PARALLEL_UPDATES = 0
 
 
 async def async_setup_entry(

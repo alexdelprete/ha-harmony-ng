@@ -7,10 +7,12 @@ or off when the Hub knows it, an assumed state otherwise, never invented.
 
 from __future__ import annotations
 
-from typing import Any
+import asyncio
+import time
+from typing import Any, Final
 
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import HarmonyNgConfigEntry
@@ -24,7 +26,21 @@ DEVICE_POWER_DESCRIPTION = SwitchEntityDescription(
     key="device_power", entity_registry_enabled_default=False
 )
 
-PARALLEL_UPDATES = 1
+# Each switch keeps its own calls in order; different devices power up side by side
+PARALLEL_UPDATES = 0
+
+TOGGLE_SETTLES: Final = 10.0
+"""Seconds a toggle just sent counts as the device's power while the Hub has not shown it.
+
+The Hub sends a device's state at most once a second, and a Home Assistant reporter
+coalesces its changes over 2 s (API.md 13.4, 13.5): a second call meanwhile must not send
+the toggle again.
+"""
+
+
+def monotonic() -> float:
+    """Return the switch's clock; the tests replace it."""
+    return time.monotonic()
 
 
 async def async_setup_entry(
@@ -52,6 +68,8 @@ class HarmonyNgDevicePowerSwitch(HarmonyNgEntity, SwitchEntity):
         self._device_id = device_id
         self._attr_unique_id = coordinator.device_power_unique_id(device_id)
         self._attr_device_info = coordinator.child_device_info(device_id)
+        self._lock = asyncio.Lock()
+        self._toggled: tuple[bool, float] | None = None
 
     @property
     def device(self) -> Device | None:
@@ -94,13 +112,40 @@ class HarmonyNgDevicePowerSwitch(HarmonyNgEntity, SwitchEntity):
         """Power the device off."""
         await self._power(on=False)
 
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Forget a toggle once the Hub shows its result."""
+        if self._toggled is not None and self.is_on is self._toggled[0]:
+            self._toggled = None
+        super()._handle_coordinator_update()
+
+    def _power_now(self) -> bool | None:
+        """Return the device's power, or the one a toggle just sent asks for.
+
+        A toggle counts until the Hub shows its result, for at most `TOGGLE_SETTLES`.
+        """
+        if self._toggled is not None:
+            target, sent_at = self._toggled
+            if self.is_on is not target and monotonic() - sent_at < TOGGLE_SETTLES:
+                return target
+            self._toggled = None
+        return self.is_on
+
     async def _power(self, *, on: bool) -> None:
-        device = self.device
-        plan = power_plan(device, on) if device is not None else None
-        if plan is None:
-            return
-        # A toggle with a known state is sent only when the device is not there yet
-        # (design section 5.3); with an unknown state it is sent, as the Hub does
-        if plan.toggle and self.is_on is on:
-            return
-        await hub_call(run_power(self.coordinator.transport, self._device_id, plan))
+        async with self._lock:
+            device = self.device
+            plan = power_plan(device, on) if device is not None else None
+            if plan is None:
+                return
+            if plan.toggle:
+                # A toggle with a known state is sent only when the device is not there yet
+                # (design section 5.3); with an unknown state it is sent, as the Hub does
+                if self._power_now() is on:
+                    return
+                self._toggled = (on, monotonic())
+            try:
+                await hub_call(run_power(self.coordinator.transport, self._device_id, plan))
+            except Exception:
+                if plan.toggle:
+                    self._toggled = None
+                raise
