@@ -12,13 +12,14 @@ from custom_components.harmony_ng.pyharmonyng import (
     Device,
     DeviceState,
     DeviceStateEvent,
+    HarmonyNgClient,
     Inventory,
     PowerStep,
     Snapshot,
     parse,
 )
 
-from .conftest import load_frames, load_json
+from .conftest import FakeHub, load_frames, load_json
 
 
 def test_capabilities() -> None:
@@ -124,3 +125,23 @@ def test_power_sequences() -> None:
         assert Device.from_json({"id": "4", "isPowerAlwaysOn": value}).power_always_on
     for value in (False, 0, "1", None):
         assert not Device.from_json({"id": "4", "isPowerAlwaysOn": value}).power_always_on
+
+
+async def test_post_device_state(client: HarmonyNgClient, hub: FakeHub) -> None:
+    """13.4 over REST: the answer whole, and a refusal with its status as `code`."""
+    example = load_json("device_state/device_state_report")
+    hub.responses["/api/device-state"] = (200, example["response"])
+    assert await client.post_device_state(example["request"]) == example["response"]
+    assert hub.requests[-1][2] == example["request"]
+    hub.responses["/api/device-state"] = (
+        429,
+        {"ok": False, "error": "too many reports", "retry_after": 1},
+    )
+    assert await client.post_device_state(example["request"]) == {
+        "ok": False,
+        "error": "too many reports",
+        "retry_after": 1,
+        "code": 429,
+    }
+    hub.responses["/api/device-state"] = (500, None)
+    assert await client.post_device_state(example["request"]) == {"ok": False, "code": 500}

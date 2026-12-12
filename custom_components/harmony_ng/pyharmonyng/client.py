@@ -99,7 +99,7 @@ class HarmonyNgClient:
         """Replace the token for later calls, for example after a reauthentication."""
         self._token = token
 
-    async def _request(
+    async def _exchange(
         self,
         method: str,
         path: str,
@@ -107,7 +107,8 @@ class HarmonyNgClient:
         json: Mapping[str, Any] | None = None,
         params: Mapping[str, str] | None = None,
         time_limit: float | None = None,
-    ) -> Any:
+    ) -> tuple[int, Any]:
+        """Return the HTTP status and the parsed body; raise only when the Hub is unreachable."""
         headers = {"Authorization": f"Bearer {self._token}"} if self._token else None
         try:
             async with self._session.request(
@@ -125,7 +126,20 @@ class HarmonyNgClient:
                     data = None
         except (aiohttp.ClientError, TimeoutError) as err:
             raise HarmonyNgConnectionError(f"{method} {path}: {err}") from err
+        return status, data
 
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        json: Mapping[str, Any] | None = None,
+        params: Mapping[str, str] | None = None,
+        time_limit: float | None = None,
+    ) -> Any:
+        status, data = await self._exchange(
+            method, path, json=json, params=params, time_limit=time_limit
+        )
         if status in (401, 403):
             raise HarmonyNgAuthError(_error_message(data, "authentication required"))
         if status == 409:
@@ -305,6 +319,19 @@ class HarmonyNgClient:
     async def activity_help_answer(self, device_id: str, *, on: bool) -> None:
         """Answer the Help question for one device: `on` false sends its power toggle."""
         await self._post("/api/activity/help/answer", {"device": device_id, "on": on})
+
+    async def post_device_state(self, report: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Send a device state report (`POST /api/device-state`, API.md 13.4).
+
+        Returns the answer as the Hub gave it, a refusal included, with the HTTP status
+        added as `code` when the report was refused, as the WebSocket's `ack` carries it.
+        """
+        status, data = await self._exchange("POST", "/api/device-state", json=report)
+        answer = dict(data) if isinstance(data, Mapping) else {}
+        if status >= 400:
+            answer.setdefault("ok", False)
+            answer.setdefault("code", status)
+        return answer
 
     async def get_auth_me(self) -> AuthInfo:
         """Return whether authentication is on, and the role of this client's token."""
