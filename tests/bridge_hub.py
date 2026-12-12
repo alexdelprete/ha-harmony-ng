@@ -327,6 +327,19 @@ class FakeBridgeHub(FakeHub):
         others = {(d.get("name") or "").casefold(): d["id"] for d in self.plain_devices} | {
             d["id"].casefold(): d["id"] for d in self.plain_devices
         }
+        # 12.2 The other entries of the catalog: their names, and their ids, those the new
+        # ones will get included; the clash names the entry's device, null for a new one
+        entries: list[tuple[str, set[str]]] = []
+        next_id = self.next_id
+        for device in devices:
+            if not isinstance(device, dict) or not isinstance(device.get("key"), str):
+                continue
+            stored = self.ha_devices.get(device["key"])
+            if stored is None:
+                own, next_id = str(next_id), next_id + 1
+            else:
+                own = stored["id"]
+            entries.append((device["key"], {str(device.get("name")).casefold(), own.casefold()}))
         for device in devices:
             if not isinstance(device, dict):
                 raise CatalogError(400, "devices: objects")
@@ -339,6 +352,14 @@ class FakeBridgeHub(FakeHub):
             _text(device.get("name"), f"{key}: name")
             if (clash := others.get(device["name"].casefold())) is not None:
                 clashes.append({"key": key, "name": device["name"], "device": clash})
+            elif other_key := next(
+                (k for k, taken in entries if k != key and device["name"].casefold() in taken),
+                None,
+            ):
+                other = self.ha_devices.get(other_key)
+                clashes.append(
+                    {"key": key, "name": device["name"], "device": other and other["id"]}
+                )
             group = device.get("group")
             if not isinstance(group, str) or not GROUP.fullmatch(group):
                 raise CatalogError(400, f"{key}: group")
