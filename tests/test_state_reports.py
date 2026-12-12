@@ -408,7 +408,23 @@ async def test_no_empty_catalog_over_unknown_exported_devices(
     assert len(bridge_hub.reports) == reports
     found = issue(hass)
     assert found is not None
-    assert "keeps 1 devices" in found.translation_placeholders["error"]
+    assert "keeps 1 device this" in found.translation_placeholders["error"]
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_an_empty_catalog_over_devices_out_of_the_export(
+    hass: HomeAssistant, bridge_hub: FakeBridgeHub, tv: er.RegistryEntry
+) -> None:
+    """Devices the Hub keeps with exported: false are out of the export already (12.6)."""
+    plain_ha_device(bridge_hub, TV)
+    bridge_hub.not_exported = 1
+    with patch("homeassistant.helpers.instance_id.async_get", return_value="ab" * 16):
+        bridge_hub.instance, bridge_hub.instance_name = "ab" * 16, "Home"
+        bridge_hub._refresh_snapshot()
+        entry = await set_up(hass, bridge_hub, mapping={TV: tv})
+        await until(lambda: accepted(bridge_hub))
+    assert bridge_hub.catalogs[0]["devices"] == []
+    assert issue(hass) is None
     await hass.config_entries.async_unload(entry.entry_id)
 
 

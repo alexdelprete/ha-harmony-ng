@@ -381,9 +381,10 @@ class StateReporter:
                 if unknown := self.bridge.unknown_exported:
                     # The empty catalog that makes this connection the bridge would take
                     # them out of the export (12.2)
+                    devices = "1 device" if unknown == 1 else f"{unknown} devices"
                     self._refused(
-                        f"the Hub keeps {unknown} devices this Home Assistant exported that"
-                        " this entry does not export; export them again, or forget this"
+                        f"the Hub keeps {devices} this Home Assistant exported that this"
+                        " entry does not export; export them again, or forget this"
                         " instance on the Hub"
                     )
                     return
