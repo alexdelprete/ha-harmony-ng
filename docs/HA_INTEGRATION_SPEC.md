@@ -729,8 +729,12 @@ The integration reports the state of Home Assistant entities to the Hub, as Harm
   90 s rule makes the devices it had unknown (13.4 rules 3 and 4).
 - **Connection.** While the Hub stores this instance, reports go on the bridge's connection only: when this
   connection is not the bridge yet, the bridge sends its catalog first, an empty one if nothing is exported, and the
-  report follows its ack; the bridge is asked once per connection. While another instance is stored, nothing is
-  sent and a repair says why. A report may be up to 65535 bytes on the bridge's connection only; anywhere else it
+  report follows its ack; the bridge is asked once per connection. The bridge stops claiming the place as soon as
+  the Hub stores no instance or another one, so a forget is not undone: with none stored, any admin client reports.
+  No empty catalog goes over exported devices the Hub keeps for this instance while the entry neither exports
+  anything nor stored that it holds devices (an entry removed and added again): it would take them out of the
+  export, so a repair says why instead. While another instance is stored, nothing is sent and a repair says why. A
+  report may be up to 65535 bytes on the bridge's connection only; anywhere else it
   goes on the entry's WebSocket up to 4095 bytes, and over `POST /api/device-state` above that.
 - **Answers.** `rejected` entries are logged and shown in diagnostics. `409` with `last_seq` continues above it;
   `409` with `last_session` starts a session above it; `429` waits `retry_after`. `400`, `403` and any other refusal

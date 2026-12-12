@@ -352,6 +352,54 @@ async def test_our_instance_stored_and_nothing_exported(
     await hass.config_entries.async_unload(entry.entry_id)
 
 
+async def test_a_forget_is_not_undone(
+    hass: HomeAssistant, bridge_hub: FakeBridgeHub, tv: er.RegistryEntry
+) -> None:
+    """With no instance stored any admin reports (13.4): no empty catalog takes the place again."""
+    plain_ha_device(bridge_hub, TV)
+    with patch("homeassistant.helpers.instance_id.async_get", return_value="ab" * 16):
+        bridge_hub.instance, bridge_hub.instance_name = "ab" * 16, "Home"
+        bridge_hub._refresh_snapshot()
+        entry = await set_up(hass, bridge_hub, mapping={TV: tv})
+        await until(lambda: accepted(bridge_hub))
+        assert len(bridge_hub.catalogs) == 1
+        bridge_hub.last_report_at = None
+        connections = bridge_hub.connections
+        await bridge_hub.forget()
+        await until(lambda: bridge_hub.connections > connections)
+        await until(lambda: len(accepted(bridge_hub)) == 2)
+        await hass.async_block_till_done()
+    assert len(bridge_hub.catalogs) == 1
+    assert bridge_hub.instance is None
+    assert not entry.runtime_data.bridge.active
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_no_empty_catalog_over_unknown_exported_devices(
+    hass: HomeAssistant, bridge_hub: FakeBridgeHub, tv: er.RegistryEntry
+) -> None:
+    """The entry was added again and stored nothing: the Hub's exported devices stay (12.2)."""
+    plain_ha_device(bridge_hub, TV)
+    lamp = add(hass, "light.lamp", name="Lamp")
+    with patch("homeassistant.helpers.instance_id.async_get", return_value="ab" * 16):
+        first = await set_up(hass, bridge_hub, exported=(lamp,))
+        await until(lambda: bridge_hub.answers)
+        assert bridge_hub.ha_devices
+        await hass.config_entries.async_remove(first.entry_id)
+        await hass.async_block_till_done()
+        reports = len(bridge_hub.reports)
+        entry = await set_up(hass, bridge_hub, mapping={TV: tv})
+        await until(lambda: issue(hass))
+        await hass.async_block_till_done()
+    assert len(bridge_hub.catalogs) == 1
+    assert bridge_hub.ha_devices
+    assert len(bridge_hub.reports) == reports
+    found = issue(hass)
+    assert found is not None
+    assert "keeps 1 devices" in found.translation_placeholders["error"]
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
 async def test_another_instance_is_the_bridge(
     hass: HomeAssistant, bridge_hub: FakeBridgeHub, tv: er.RegistryEntry
 ) -> None:

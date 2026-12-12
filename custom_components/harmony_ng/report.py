@@ -331,6 +331,15 @@ class StateReporter:
                 self._refused(f"Home Assistant instance {status.name} ({stored}) is the bridge")
                 return
             if not self.bridge.is_bridge:
+                if unknown := self.bridge.unknown_exported:
+                    # The empty catalog that makes this connection the bridge would take
+                    # them out of the export (12.2)
+                    self._refused(
+                        f"the Hub keeps {unknown} devices this Home Assistant exported that"
+                        " this entry does not export; export them again, or forget this"
+                        " instance on the Hub"
+                    )
+                    return
                 # This connection must become the bridge first: the bridge sends its catalog
                 # (empty if nothing is exported) and calls back once it is accepted. Asked
                 # once per connection, so a refused catalog is not sent again on every change

@@ -84,6 +84,8 @@ class HaBridge:
         self._hub_holds = False
         self._instance: str | None = None
         self._hub_instance: str | None = None
+        # The exported devices the Hub keeps for the stored instance (12.6 devices - notExported)
+        self._hub_exported = 0
         # The catalog the Hub acknowledged last, and its body; None until one is
         self.catalog: Catalog | None = None
         self._hub_body: dict[str, Any] | None = None
@@ -122,6 +124,24 @@ class HaBridge:
             self._accepted_listeners.remove(listener)
 
         return remove
+
+    @property
+    def unknown_exported(self) -> int:
+        """Return the exported devices the Hub keeps that this entry does not know.
+
+        The Hub holds them for this instance, but the entry neither stored that it holds
+        devices (its store went with a removed entry) nor exports anything. An empty catalog
+        would take them out of the export (12.2), so the bridge never sends one over them.
+        """
+        return 0 if self._hub_holds or self._export else self._hub_exported
+
+    def stores_us(self, instance: str | None) -> bool:
+        """Return whether `instance`, the one the Hub stores, is this Home Assistant."""
+        return (
+            instance is not None
+            and self._instance is not None
+            and instance.lower() == self._instance.lower()
+        )
 
     @callback
     def async_need_bridge(self, *, needed: bool = True) -> None:
@@ -193,9 +213,16 @@ class HaBridge:
 
         When the Hub forgets its stored instance (`POST /api/ha-bridge/forget`), a
         catalog it refused with 409 for another instance can take the place: send it.
+        The state reporter needs this connection only while the Hub stores this
+        instance (13.4): with none stored any admin client reports, so a forget is not
+        undone by an empty catalog.
         """
         instance = status.instance if status is not None else None
         previous, self._hub_instance = self._hub_instance, instance
+        self._hub_exported = status.devices - status.not_exported if status is not None else 0
+        if self._needed and not self.stores_us(instance):
+            self._needed = False
+            self._listen()
         if previous is not None and instance is None and self.active:
             self._schedule(0)
 
@@ -291,8 +318,14 @@ class HaBridge:
                     _LOGGER.warning("%s is not exported to the Hub: %s", left.entity, left.reason)
                 self.left_out = catalog.left_out
             body = catalog.to_json()
-            if not catalog.devices and not self._hub_holds and not self._needed:
-                # Nothing exported, nothing held, no reporter waiting: nothing to say
+            if (
+                not catalog.devices
+                and not self._hub_holds
+                and (not self._needed or self._hub_exported)
+            ):
+                # Nothing exported, nothing held, no reporter waiting: nothing to say. Nor
+                # an empty catalog for the reporter over exported devices this entry does
+                # not know: it would take them out of the export (12.2)
                 return
             if self._acked_here and body == self._hub_body:
                 # Unchanged (a rename of an entity id, a state that came back): the
