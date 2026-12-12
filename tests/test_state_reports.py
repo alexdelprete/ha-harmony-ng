@@ -6,6 +6,7 @@ the real transport against the fake bridge Hub, which answers as 13.4 says.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Generator
 from dataclasses import replace
 from typing import Any
@@ -192,6 +193,18 @@ def accepted(hub: FakeBridgeHub) -> list[dict[str, Any]]:
     ]
 
 
+async def answered(entry: MockConfigEntry, hub: FakeBridgeHub, count: int) -> None:
+    """Wait until the Hub answered `count` reports and the integration read the last answer."""
+    await until(
+        lambda: (
+            len(hub.report_answers) >= count
+            and reporter(entry).last_answer is not None
+            and not reporter(entry)._sending
+            and reporter(entry).seq >= count
+        )
+    )
+
+
 def issue(hass: HomeAssistant) -> ir.IssueEntry | None:
     return ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_STATE_REPORTS_REFUSED)
 
@@ -244,7 +257,7 @@ async def test_a_plain_device(
     """At connect, after a change (gathered for 2 s), and every 30 s; one report, all devices."""
     plain_ha_device(bridge_hub, TV)
     entry = await set_up(hass, bridge_hub, mapping={TV: tv})
-    await until(lambda: accepted(bridge_hub))
+    await answered(entry, bridge_hub, 1)
     (first,) = accepted(bridge_hub)
     assert (first["reporter"], first["seq"]) == ("ha", 1)
     assert first["session"] == reporter(entry).session
@@ -267,7 +280,7 @@ async def test_a_plain_device(
     assert len(accepted(bridge_hub)) == 1
     bridge_hub.last_report_at = None
     later(hass, 2.1)
-    await until(lambda: len(accepted(bridge_hub)) == 2)
+    await answered(entry, bridge_hub, 2)
     second = accepted(bridge_hub)[1]
     assert (second["seq"], second["states"][0]["power"]) == (2, "off")
     # Nothing changes: the heartbeat
@@ -285,7 +298,7 @@ async def test_at_most_one_report_a_second(
     """A report due sooner than a second after the last waits for it."""
     plain_ha_device(bridge_hub, TV)
     entry = await set_up(hass, bridge_hub, mapping={TV: tv})
-    await until(lambda: accepted(bridge_hub))
+    await answered(entry, bridge_hub, 1)
     clock[0] += 0.4
     bridge_hub.last_report_at = None
     reporter(entry).async_connected()
@@ -369,11 +382,12 @@ async def test_answers_out_of_order_and_too_many(
     with patch("custom_components.harmony_ng.report.time.time", return_value=1000.0):
         bridge_hub.report_session, bridge_hub.report_seq = 1_000_000, 41
         entry = await set_up(hass, bridge_hub, mapping={TV: tv})
-        await until(lambda: bridge_hub.report_answers)
+        await answered(entry, bridge_hub, 1)
     refused = bridge_hub.report_answers[0]
     assert (refused["code"], refused["last_seq"]) == (409, 41)
     await next_second()
     await until(lambda: accepted(bridge_hub))
+    await answered(entry, bridge_hub, 2)
     assert accepted(bridge_hub)[0]["seq"] == 42
     # The Hub has a newer session (the reporter's clock went back)
     bridge_hub.report_session = 2_000_000
@@ -381,8 +395,10 @@ async def test_answers_out_of_order_and_too_many(
     clock[0] += 1.1
     reporter(entry).async_connected()
     await until(lambda: bridge_hub.report_answers[-1].get("error") == "session older")
+    await until(lambda: reporter(entry).session == 2_000_001 and not reporter(entry)._sending)
     await next_second()
     await until(lambda: len(accepted(bridge_hub)) == 2)
+    await until(lambda: reporter(entry).last_answer["ok"] is True and not reporter(entry)._sending)
     report = accepted(bridge_hub)[1]
     assert (report["session"], report["seq"]) == (2_000_001, 1)
     # 429: sent again after retry_after
@@ -390,6 +406,7 @@ async def test_answers_out_of_order_and_too_many(
     clock[0] += 1.1
     reporter(entry).async_connected()
     await until(lambda: bridge_hub.report_answers[-1].get("code") == 429)
+    await until(lambda: reporter(entry).last_answer["code"] == 429 and not reporter(entry)._sending)
     bridge_hub.last_report_at = None
     await next_second()
     await until(lambda: len(accepted(bridge_hub)) == 3)
@@ -413,26 +430,24 @@ async def test_not_an_admin(
 async def test_too_large_for_a_frame(
     hass: HomeAssistant, bridge_hub: FakeBridgeHub, tv: er.RegistryEntry
 ) -> None:
-    """Over the frame limit without a stored instance: REST takes it (13.4)."""
+    """Not the bridge's connection: 4095 bytes, and REST above that (13.4)."""
     plain_ha_device(bridge_hub, TV)
-    with patch("custom_components.harmony_ng.report.MAX_ADMIN_FRAME", 50):
+    with patch("custom_components.harmony_ng.report.MAX_FRAME", 50):
         entry = await set_up(hass, bridge_hub, mapping={TV: tv})
         await until(lambda: accepted(bridge_hub))
     assert bridge_hub.reports[0]["via"] == "rest"
     await hass.config_entries.async_unload(entry.entry_id)
 
 
-async def test_frame_limit_without_authentication(
-    hass: HomeAssistant, bridge_hub: FakeBridgeHub, tv: er.RegistryEntry
+async def test_the_bridge_connection_takes_a_large_report(
+    hass: HomeAssistant, bridge_hub: FakeBridgeHub
 ) -> None:
-    """Without authentication every client keeps 4095 bytes (13.4)."""
-    plain_ha_device(bridge_hub, TV)
-    bridge_hub.auth_enabled = False
-    bridge_hub._refresh_snapshot()
+    """On the bridge's connection a report may be up to 65535 bytes: 96 devices fit (13.4)."""
+    lamp = add(hass, "light.lamp", name="Lamp")
     with patch("custom_components.harmony_ng.report.MAX_FRAME", 50):
-        entry = await set_up(hass, bridge_hub, mapping={TV: tv}, token=None)
+        entry = await set_up(hass, bridge_hub, exported=(lamp,))
         await until(lambda: accepted(bridge_hub))
-    assert bridge_hub.reports[0]["via"] == "rest"
+    assert bridge_hub.reports[0]["via"] == "ws"
     await hass.config_entries.async_unload(entry.entry_id)
 
 
@@ -612,4 +627,111 @@ async def test_state_step_maps_and_reports(
     await hass.config_entries.options.async_configure(result["flow_id"], {})
     assert entry.options[CONF_STATE_ENTITIES] == {}
     assert reporter(entry).sources() == {}
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_an_unanswered_report_is_sent_again(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    reports_transport: FakeTransport,
+    tv: er.RegistryEntry,
+    clock: list[float],
+) -> None:
+    """No answer while the socket stays up: sent again 5 s later, so the 90 s rule never runs out."""
+    reports_transport.bridge_replies = [HarmonyNgConnectionError("device_state: no reply")]
+    entry = await set_up_fake(hass, mock_config_entry, {TV: tv.id})
+    await until(lambda: reports_transport.bridge_requests and not reporter(entry)._sending)
+    clock[0] += 5.1
+    later(hass, 5.1)
+    await until(lambda: len(reports_transport.bridge_requests) == 2)
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_only_what_the_hub_sees_is_sent(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    reports_transport: FakeTransport,
+    tv: er.RegistryEntry,
+    clock: list[float],
+) -> None:
+    """A change the report does not carry (a media position) sends nothing; one it does, sends."""
+    entry = await set_up_fake(hass, mock_config_entry, {TV: tv.id})
+    await until(lambda: reporter(entry).last_answer is not None and not reporter(entry)._sending)
+    attributes = dict(hass.states.get("media_player.tv").attributes)
+    hass.states.async_set("media_player.tv", "playing", {**attributes, "media_position": 42})
+    await hass.async_block_till_done()
+    assert reporter(entry)._due == clock[0] + 30
+    hass.states.async_set("media_player.tv", "paused", attributes)
+    await hass.async_block_till_done()
+    assert reporter(entry)._due == clock[0] + 2
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_the_bridge_is_asked_once_per_connection(
+    hass: HomeAssistant, bridge_hub: FakeBridgeHub, tv: er.RegistryEntry, clock: list[float]
+) -> None:
+    """A refused catalog is not sent again on every change; the next connect asks again."""
+    plain_ha_device(bridge_hub, TV)
+    with patch("homeassistant.helpers.instance_id.async_get", return_value="ab" * 16):
+        bridge_hub.instance, bridge_hub.instance_name = "ab" * 16, "Home"
+        bridge_hub._refresh_snapshot()
+        # 413: a refusal the bridge does not retry by itself
+        bridge_hub.store_too_large = True
+        entry = await set_up(hass, bridge_hub, mapping={TV: tv})
+        await until(lambda: bridge_hub.answers)
+        for value in ("off", "on", "off"):
+            hass.states.async_set("media_player.tv", value)
+            clock[0] += 3
+            later(hass, 2.1)
+            await hass.async_block_till_done()
+        assert len(bridge_hub.catalogs) == 1
+        assert bridge_hub.reports == []
+        bridge_hub.store_too_large = False
+        clock[0] += 3
+        await bridge_hub.drop_clients()
+        await until(lambda: accepted(bridge_hub))
+    assert len(bridge_hub.catalogs) == 2
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_a_report_due_while_one_is_on_its_way(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    reports_transport: FakeTransport,
+    tv: er.RegistryEntry,
+    clock: list[float],
+) -> None:
+    """It goes after the answer, not lost; a change of one of two entities reports both."""
+    reports_transport.inventory = replace(
+        reports_transport.inventory,
+        devices=tuple(
+            replace(d, state_source="ha") if d.id == SOUNDBAR else d
+            for d in reports_transport.inventory.devices
+        ),
+    )
+    bar = add(hass, "switch.soundbar", name="Soundbar")
+    release = asyncio.Event()
+    answer = {"type": "ack", "ok": True, "accepted": 2, "rejected": []}
+
+    async def slow(action: str, fields: Any, **_: Any) -> dict[str, Any]:
+        reports_transport.bridge_requests.append((action, fields))
+        await release.wait()
+        return answer
+
+    with patch.object(reports_transport, "bridge_request", slow):
+        entry = await set_up_fake(hass, mock_config_entry, {TV: tv.id, SOUNDBAR: bar.id})
+        await until(lambda: reports_transport.bridge_requests)
+        assert reporter(entry)._sending
+        hass.states.async_set("switch.soundbar", "off")
+        clock[0] += 2.1
+        later(hass, 2.1)
+        await hass.async_block_till_done()
+        assert reporter(entry)._again
+        release.set()
+        await until(lambda: not reporter(entry)._sending and reporter(entry)._due is not None)
+        clock[0] += 1.1
+        later(hass, 1.1)
+        await until(lambda: len(reports_transport.bridge_requests) == 2)
+    states = reports_transport.bridge_requests[1][1]["states"]
+    assert [s["device"] for s in states] == [TV, SOUNDBAR]
     await hass.config_entries.async_unload(entry.entry_id)

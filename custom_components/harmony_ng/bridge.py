@@ -132,7 +132,8 @@ class HaBridge:
         exported.
         """
         if needed == self._needed:
-            if needed and not self._acked_here:
+            # A retry already planned (a 429, a catalog being applied) keeps its time
+            if needed and not self._acked_here and self._unsub_timer is None:
                 self._schedule(0)
             return
         self._needed = needed

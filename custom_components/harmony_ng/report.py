@@ -28,7 +28,7 @@ from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 
 from .bridge import HaBridge
-from .const import CONF_STATE_ENTITIES, CONF_TOKEN, DOMAIN, ISSUE_STATE_REPORTS_REFUSED
+from .const import CONF_STATE_ENTITIES, DOMAIN, ISSUE_STATE_REPORTS_REFUSED
 from .coordinator import HarmonyNgCoordinator
 from .pyharmonyng import (
     CAP_DEVICE_STATE_REPORTS,
@@ -47,6 +47,8 @@ HEARTBEAT: Final = 30.0
 MIN_INTERVAL: Final = 1.0
 """Seconds between two reports: the Hub takes at most one a second (429)."""
 REPLY_WITHIN: Final = 10.0
+RETRY: Final = 5.0
+"""Seconds before sending again a report that got no answer while the socket stayed up."""
 MAX_FRAME: Final = 4095
 """A WebSocket frame on a connection without an admin token while authentication is on."""
 MAX_INPUT: Final = 63
@@ -160,6 +162,9 @@ class StateReporter:
         self._unsub_states: Callable[[], None] | None = None
         self._entity_ids: frozenset[str] = frozenset()
         self._sending = False
+        self._again = False
+        self._asked_bridge = False
+        self._last_entries: dict[str, dict[str, Any]] = {}
         self.last_answer: dict[str, Any] | None = None
         self.rejected: tuple[Mapping[str, Any], ...] = ()
 
@@ -191,6 +196,8 @@ class StateReporter:
     @callback
     def async_connected(self) -> None:
         """Report at once after a connect: a Hub that restarted knows no state (rule 5)."""
+        self._asked_bridge = False
+        self._last_entries = {}
         if self._wanted():
             self._schedule(0)
 
@@ -246,8 +253,16 @@ class StateReporter:
             self.bridge.async_need_bridge(needed=False)
 
     @callback
-    def _state_changed(self, _event: Event[EventStateChangedData]) -> None:
-        self._schedule(COALESCE)
+    def _state_changed(self, event: Event[EventStateChangedData]) -> None:
+        """Report a change of what the Hub sees; a media player's position alone is none."""
+        entity_id = event.data["entity_id"]
+        for hub_id, source in self.sources().items():
+            if source.entity_id != entity_id:
+                continue
+            entry = state_entry(hub_id, event.data["new_state"], inputs=source.inputs)
+            if self._last_entries.get(hub_id) != entry:
+                self._schedule(COALESCE)
+                return
 
     @callback
     def _accepted(self) -> None:
@@ -293,7 +308,11 @@ class StateReporter:
     # Sending
 
     async def _send(self) -> None:
-        if self._sending or not self._wanted():
+        if self._sending:
+            # Due while one is on its way: after its answer
+            self._again = True
+            return
+        if not self._wanted():
             return
         transport = self.coordinator.transport
         if not transport.connected:
@@ -313,8 +332,11 @@ class StateReporter:
                 return
             if not self.bridge.is_bridge:
                 # This connection must become the bridge first: the bridge sends its catalog
-                # (empty if nothing is exported) and calls back once it is accepted
-                self.bridge.async_need_bridge()
+                # (empty if nothing is exported) and calls back once it is accepted. Asked
+                # once per connection, so a refused catalog is not sent again on every change
+                if not self._asked_bridge:
+                    self._asked_bridge = True
+                    self.bridge.async_need_bridge()
                 return
         sources = self.sources()
         states = [
@@ -323,8 +345,9 @@ class StateReporter:
         ]
         self.seq += 1
         report = {"reporter": REPORTER, "session": self.session, "seq": self.seq, "states": states}
-        auth = self.coordinator.data.hub.auth_enabled if self.coordinator.data else False
-        admin_frames = stored is not None or (auth and bool(self.entry.data.get(CONF_TOKEN)))
+        # 65535 bytes only on the bridge's connection, which has an admin token while
+        # authentication is on (12.1); anywhere else 4095, and REST above that (13.4)
+        admin_frames = stored is not None and self.bridge.is_bridge
         self._sending = True
         try:
             try:
@@ -338,16 +361,22 @@ class StateReporter:
                 # Larger than a frame here: without a stored instance REST takes it (13.4)
                 reply = await transport.post_device_state(report)
         except HarmonyNgError as err:
-            # The next connect reports again
             _LOGGER.debug("Device state report not answered: %s", err)
+            if transport.connected:
+                # No answer while the socket stays up: the Hub's 90 s rule must not run out
+                self._schedule(RETRY)
+            # Otherwise the next connect reports again
             return
         finally:
             self._sending = False
             self._last_sent = self._clock()
-        self._answer(sources, reply)
+            if self._again:
+                self._again = False
+                self._schedule(0)
+        self._answer(states, reply)
 
     @callback
-    def _answer(self, sources: Mapping[str, Source], reply: Mapping[str, Any]) -> None:
+    def _answer(self, states: list[dict[str, Any]], reply: Mapping[str, Any]) -> None:
         """Handle every answer of 13.4."""
         self.last_answer = {
             key: reply.get(key)
@@ -362,6 +391,7 @@ class StateReporter:
             )
         }
         if reply.get("ok") is True:
+            self._last_entries = {entry["device"]: entry for entry in states}
             rejected = tuple(
                 item for item in reply.get("rejected") or () if isinstance(item, Mapping)
             )
