@@ -286,6 +286,14 @@ class HarmonyNgClient:
             body["target"] = target
         await self._post("/api/bt-key", body)
 
+    async def bt_connect(self, bdaddr: str | None = None) -> None:
+        """Connect to a paired Bluetooth host; without `bdaddr` the default host (6.4)."""
+        await self._post("/api/bt-connect", {"bdaddr": bdaddr} if bdaddr else {})
+
+    async def bt_disconnect(self, bdaddr: str | None = None) -> None:
+        """Close a Bluetooth host link; without `bdaddr` every connected host (6.4)."""
+        await self._post("/api/bt-disconnect", {"bdaddr": bdaddr} if bdaddr else {})
+
     async def rf_wake(self, slot: int) -> None:
         """Wake the remote's screen in that slot."""
         await self._post("/api/rf/wake", params={"slot": str(slot)})

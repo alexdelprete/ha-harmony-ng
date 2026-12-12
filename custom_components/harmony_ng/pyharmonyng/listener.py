@@ -255,12 +255,33 @@ class HarmonyNgListener:
         await self.send_action("cancel_activity")
 
     async def send_command(
-        self, device_id: str, command: str, *, action: CommandAction = CommandAction.TAP
+        self,
+        device_id: str,
+        command: str,
+        *,
+        action: CommandAction = CommandAction.TAP,
+        command_id: str | None = None,
+        transport: str | None = None,
+        plugin: str | None = None,
+        hold_secs: float | None = None,
     ) -> None:
-        """Send a device command as a tap, or as one press, hold or release."""
+        """Send a device command as a tap, or as one press, hold or release.
+
+        `command_id`, `transport` and `plugin` pick one command of the device when the name
+        alone does not (API.md 10.3); `hold_secs` holds a tapped key, the Hub sending the
+        holds itself (5.1).
+        """
         fields: dict[str, Any] = {"deviceId": device_id, "command": command}
         if action is not CommandAction.TAP:
             fields["cmdAction"] = action.value
+        if command_id:
+            fields["commandId"] = command_id
+        if transport:
+            fields["transport"] = transport
+        if plugin:
+            fields["plugin"] = plugin
+        if hold_secs:
+            fields["hold_secs"] = hold_secs
         await self.send_action("send_command", **fields)
 
     async def bt_key(

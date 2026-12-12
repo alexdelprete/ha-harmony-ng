@@ -721,19 +721,27 @@ with the inventory, and are fed by the device state the Hub publishes (Harmony-N
   and its command) is agreed in Harmony-NG #452 as roadmap 3.14, announced by the capability
   `device_inputs`; with it, the options become the input names, and the integration maps Home
   Assistant's sources to them or reports no input (a name not in the list refuses the entry).
-- **Power.** `power.py` replays `orch_build_steps` of the firmware's `orchestrator_queue.c`: the
-  device's `powerOnSequence` (`powerOffSequence`) when it has steps, else `PowerOn` (`PowerOff`),
-  else `PowerToggle` or `Power`; a device with `isPowerAlwaysOn`, or without a way to power both on
-  and off, gets no switch. A step waits its `delay` after it (250 ms for a command, 50 ms for a
-  `Delay`, none after the last step), a command with a `hold` is a press, a wait and a release, and
-  a `BTCommand` step is a Bluetooth key tap. A power toggle with a known state is sent only when the
-  device is not already there (design section 5.3).
-- **Differences from the Hub.** There is no API route that powers one device, so the integration
-  sends the steps itself, and: it does not close the device's Bluetooth link after powering it off,
-  as the activity engine does; a step's `transport` and `plugin` are not passed (the API sends a
-  command by device and name, and the Hub picks the command's transport); the `interDeviceDelay`
-  and the warm-up (`powerOnDelay`) are not waited, as nothing follows the power step; and a toggle
-  is skipped when the state is known, which the activity engine does only with roadmap 3.6.
+- **Power.** `power.py` replays `orch_build_steps` of the firmware's `orchestrator_queue.c` and
+  `execute_step` of `orchestrator.c`: the device's `powerOnSequence` (`powerOffSequence`) when it
+  has steps, else `PowerOn` (`PowerOff`), else the first command named `PowerToggle` or `Power` in
+  the device's own order; a device with `isPowerAlwaysOn`, or without a way to power both on and
+  off, gets no switch. A command step goes out on the socket with its `commandId`, `transport` and
+  `plugin` (a `PowerOn`, `PowerOff` or toggle step with the command's `id`), and with its `hold`,
+  cut to 10 s, as `hold_secs`: the Hub keeps the key down itself. A `BTCommand` step named
+  `CONNECT`, `RECONNECT` or `bt_connect` connects the default Bluetooth host (`POST
+  /api/bt-connect`), `DISCONNECT` closes every host link, any other name is a key tap; in a power
+  sequence a Bluetooth step has no device, so the default host is the Hub's choice too. A step
+  waits its hold and then its `delay` (250 ms for a command, 50 ms for a `Delay`, none after the
+  last step). A step that fails does not stop the others, as in the activity engine; the call
+  fails at the end, naming the steps. A lost connection stops it at once.
+- **Toggles.** The toggle fallback (`PowerToggle` or `Power`, no sequence) is sent only when the
+  known state differs (design section 5.3); with an unknown state it is sent, as the Hub does. A
+  toggle inside a power sequence is always sent, as the activity engine sends a sequence whole.
+- **Differences from the Hub.** There is no API route that powers one device yet, so the
+  integration sends the steps itself, and: it does not close the device's Bluetooth link after
+  powering it off, as the activity engine does; the `interDeviceDelay` and the warm-up
+  (`powerOnDelay`) are not waited, as nothing follows the power step; and the toggle fallback is
+  skipped when the state is known, which the activity engine does only with roadmap 3.6.
   Harmony-NG roadmap 3.13 adds a route that powers one device with the Hub's own steps, announced
   by the capability `device_power`; once a Hub has it, the switch can call it and drop the replay.
 - **Inputs.** The select's options are the device's commands named `Input<Name>` (design

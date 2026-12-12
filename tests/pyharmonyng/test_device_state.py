@@ -124,3 +124,21 @@ def test_power_sequences() -> None:
         assert Device.from_json({"id": "4", "isPowerAlwaysOn": value}).power_always_on
     for value in (False, 0, "1", None):
         assert not Device.from_json({"id": "4", "isPowerAlwaysOn": value}).power_always_on
+
+
+def test_steps_and_commands_keep_their_ids() -> None:
+    """A step's commandId, transport and plugin (parse_steps); each command's id, in order."""
+    step = PowerStep.from_json(
+        {"command": "Power", "commandId": "c_1", "transport": "ir", "plugin": "p1", "delay": 9}
+    )
+    assert (step.command_id, step.transport, step.plugin) == ("c_1", "ir", "p1")
+    assert PowerStep.from_json({"command": "Power", "commandId": ""}).command_id is None
+    device = Device.from_json(
+        {"id": "4", "commands": [{"name": "Power", "id": "c_1"}, {"name": "Mute"}, "junk"]}
+    )
+    assert device.commands == ("Power", "Mute")
+    assert device.command_ids == ("c_1", None)
+    # The firmware's recorded inventory has an id on every command
+    recorded = Inventory.from_json(load_json("device_state/inventory"))
+    assert all(len(d.command_ids) == len(d.commands) for d in recorded.devices)
+    assert all(command_id for d in recorded.devices for command_id in d.command_ids)

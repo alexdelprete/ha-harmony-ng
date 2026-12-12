@@ -198,6 +198,9 @@ async def test_actions(started: tuple[HarmonyNgListener, Recorder, Snapshot], hu
     await listener.cancel_activity()
     await listener.send_command("70321456", "VolumeUp")
     await listener.send_command("70321456", "VolumeUp", action=CommandAction.PRESS)
+    await listener.send_command(
+        "70321456", "Power", command_id="c_1", transport="ir", plugin="p1", hold_secs=1.5
+    )
     await listener.bt_key("KEY_ENTER")
     await listener.bt_key("KEY_UP", action=KeyAction.DOWN, target="AA:BB:CC:DD:EE:FF")
     await listener.ir_capture(True)
@@ -214,12 +217,21 @@ async def test_actions(started: tuple[HarmonyNgListener, Recorder, Snapshot], hu
             "command": "VolumeUp",
             "cmdAction": "press",
         },
+        {
+            "action": "send_command",
+            "deviceId": "70321456",
+            "command": "Power",
+            "commandId": "c_1",
+            "transport": "ir",
+            "plugin": "p1",
+            "hold_secs": 1.5,
+        },
         {"action": "bt_key", "key": "KEY_ENTER", "keyAction": "tap"},
         {"action": "bt_key", "key": "KEY_UP", "keyAction": "down", "target": "AA:BB:CC:DD:EE:FF"},
         {"action": "ir_capture", "enabled": True},
         {"action": "ping"},
     ]
-    assert [action["msgId"] for action in hub.actions] == list(range(1, 10))
+    assert [action["msgId"] for action in hub.actions] == list(range(1, 11))
 
 
 async def test_request_snapshot(

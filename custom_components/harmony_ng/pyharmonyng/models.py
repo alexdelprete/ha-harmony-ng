@@ -378,13 +378,18 @@ class PowerStep:
 
     As `config_store.c` loads it: the type is `IRCommand` unless given (any command of the
     device, whatever its transport), `Delay` or `BTCommand`; `delay` and `hold` are
-    milliseconds. The step names one of the device's own commands.
+    milliseconds. The step names one of the device's own commands, by name and, when the
+    configuration has them, by `commandId`, `transport` and `plugin`, which pick one command
+    among several of that name (`parse_steps`).
     """
 
     type: str
     command: str
     delay_ms: int = 0
     hold_ms: int = 0
+    command_id: str | None = None
+    transport: str | None = None
+    plugin: str | None = None
 
     @classmethod
     def from_json(cls, data: JsonDict) -> Self:
@@ -394,6 +399,9 @@ class PowerStep:
             command=_str(data, "command"),
             delay_ms=max(0, _int(data, "delay")),
             hold_ms=max(0, _int(data, "hold")),
+            command_id=_str(data, "commandId") or None,
+            transport=_str(data, "transport") or None,
+            plugin=_str(data, "plugin") or None,
         )
 
 
@@ -433,18 +441,22 @@ class Device:
     """`isPowerAlwaysOn`: the activity engine never powers the device on or off."""
     power_on_sequence: tuple[PowerStep, ...] = ()
     power_off_sequence: tuple[PowerStep, ...] = ()
+    command_ids: tuple[str | None, ...] = ()
+    """The `id` of each command, in the order of `commands`; None where it has none."""
 
     @classmethod
     def from_json(cls, data: JsonDict) -> Self:
         """Build from one item of `GET /api/inventory`.
 
-        The inventory lists commands as objects with the raw code; only the name is kept.
+        The inventory lists commands as objects with the raw code; the name and the id are
+        kept.
         """
-        names = tuple(
-            name
+        items = [
+            (name, _opt_str(item, "id"))
             for item in _list(data, "commands")
             if isinstance(item, Mapping) and (name := _opt_str(item, "name")) is not None
-        )
+        ]
+        names = tuple(name for name, _ in items)
         return cls(
             id=_str(data, "id"),
             name=_str(data, "name", "label"),
@@ -459,6 +471,7 @@ class Device:
             power_always_on=_power_always_on(data),
             power_on_sequence=_power_steps(data, "powerOnSequence"),
             power_off_sequence=_power_steps(data, "powerOffSequence"),
+            command_ids=tuple(command_id for _, command_id in items),
         )
 
     def has_command(self, command: str) -> bool:

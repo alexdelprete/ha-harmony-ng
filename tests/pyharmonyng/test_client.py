@@ -137,6 +137,8 @@ async def test_commands(client: HarmonyNgClient, hub: FakeHub) -> None:
     await client.send_command("70321456", "VolumeUp", port=2, repeats=3)
     await client.bt_key("KEY_ENTER")
     await client.bt_key("KEY_UP", action=KeyAction.DOWN, target="AA:BB:CC:DD:EE:FF")
+    await client.bt_connect()
+    await client.bt_disconnect("AA:BB:CC:DD:EE:FF")
     await client.rf_wake(1)
     await client.rf_sleep(0)
     await client.push_config()
@@ -157,6 +159,8 @@ async def test_commands(client: HarmonyNgClient, hub: FakeHub) -> None:
             "/api/bt-key",
             {"key": "KEY_UP", "keyAction": "down", "target": "AA:BB:CC:DD:EE:FF"},
         ),
+        ("POST", "/api/bt-connect", {}),
+        ("POST", "/api/bt-disconnect", {"bdaddr": "AA:BB:CC:DD:EE:FF"}),
         ("POST", "/api/rf/wake?slot=1", {}),
         ("POST", "/api/rf/sleep?slot=0", {}),
         ("POST", "/api/rf/push-config", {}),

@@ -24,7 +24,9 @@ from custom_components.harmony_ng.pyharmonyng import (
     CommandAction,
     Device,
     DeviceState,
+    HarmonyNgApiError,
     HarmonyNgConnectionError,
+    HarmonyNgError,
     Inventory,
     KeyAction,
     PowerStep,
@@ -75,6 +77,11 @@ def state_entry(device: str, power: str = "on", **fields: Any) -> dict[str, Any]
     }
 
 
+def step(device: str, command: str) -> tuple[str, tuple[Any, ...]]:
+    """Return a power step as the fake transport records it: no id, transport or hold."""
+    return ("send_step", (device, command, None, None, None, 0.0))
+
+
 def push_state(transport: FakeTransport, *entries: dict[str, Any]) -> None:
     transport.push({"type": "device_state", "seq": 900, "ts": 0, "devices": list(entries)})
 
@@ -90,8 +97,16 @@ def test_power_plan() -> None:
     )
     assert power_plan(soundbar, True) == PowerPlan((PowerStep("IRCommand", "poweron"),), False)
     assert power_plan(soundbar, False) == PowerPlan((PowerStep("IRCommand", "POWEROFF"),), False)
-    tv = Device.from_json({"id": "2", "commands": [{"name": "Power"}, {"name": "PowerToggle"}]})
-    assert power_plan(tv, True) == PowerPlan((PowerStep("IRCommand", "PowerToggle"),), True)
+    # The first toggle in the device's own order, with the command's id (orch_build_steps)
+    tv = Device.from_json(
+        {
+            "id": "2",
+            "commands": [{"name": "Power", "id": "c_1"}, {"name": "PowerToggle", "id": "c_2"}],
+        }
+    )
+    assert power_plan(tv, True) == PowerPlan(
+        (PowerStep("IRCommand", "Power", command_id="c_1"),), True
+    )
     sequence = Device.from_json(
         {
             "id": "3",
@@ -119,7 +134,7 @@ def test_input_commands() -> None:
 
 
 async def test_run_power_waits_as_the_hub_does() -> None:
-    """Delays after each step but the last; a hold presses; a Bluetooth key goes to bt_key."""
+    """Delays after each step but the last, from the end of a hold; the Hub holds the key."""
     transport = AsyncMock()
     waits: list[float] = []
 
@@ -128,24 +143,70 @@ async def test_run_power_waits_as_the_hub_does() -> None:
 
     plan = PowerPlan(
         (
-            PowerStep("IRCommand", "PowerOn", delay_ms=500),
+            PowerStep("IRCommand", "PowerOn", delay_ms=500, command_id="c_1", transport="ir"),
             PowerStep("Delay", "", delay_ms=0),
             PowerStep("BTCommand", "Home"),
-            PowerStep("IRCommand", "Select", hold_ms=800),
+            PowerStep("IRCommand", "Select", hold_ms=800, plugin="p1"),
+            PowerStep("IRCommand", "Long", hold_ms=30000),
             PowerStep("Delay", "", delay_ms=3000),
         ),
         toggle=False,
     )
     await run_power(transport, "9", plan, sleep=sleep)
-    assert [call.args for call in transport.method_calls] == [
-        ("9", "PowerOn", CommandAction.TAP, 1),
-        ("Home", KeyAction.TAP, None),
-        ("9", "Select", CommandAction.PRESS, 1),
-        ("9", "Select", CommandAction.RELEASE, 1),
+    assert [(call[0], call.args, call.kwargs) for call in transport.method_calls] == [
+        (
+            "send_step",
+            ("9", "PowerOn"),
+            {"command_id": "c_1", "transport": "ir", "plugin": None, "hold_secs": 0.0},
+        ),
+        ("bt_key", ("Home", KeyAction.TAP, None), {}),
+        (
+            "send_step",
+            ("9", "Select"),
+            {"command_id": None, "transport": None, "plugin": "p1", "hold_secs": 0.8},
+        ),
+        # A hold is cut to 10 s, as the activity engine cuts it (step_hold_ms)
+        (
+            "send_step",
+            ("9", "Long"),
+            {"command_id": None, "transport": None, "plugin": None, "hold_secs": 10.0},
+        ),
     ]
-    # 0.5 after PowerOn, 0.05 for the empty Delay, 0.25 after Home, 0.8 hold, 0.25 after
-    # Select; the last Delay is not waited
-    assert waits == [0.5, 0.05, 0.25, 0.8, 0.25]
+    # 0.5 after PowerOn, 0.05 for the empty Delay, 0.25 after Home, the 0.8 hold and 0.25
+    # after Select, the 10 s hold and 0.25 after Long; the last Delay is not waited
+    assert waits == [0.5, 0.05, 0.25, 1.05, 10.25]
+
+
+async def test_bluetooth_link_steps() -> None:
+    """CONNECT, RECONNECT and bt_connect connect the default host, DISCONNECT closes it."""
+    transport = AsyncMock()
+    names = ("CONNECT", "reconnect", "bt_connect", "Disconnect", "HID:0C:0030", "")
+    plan = PowerPlan(tuple(PowerStep("BTCommand", name) for name in names), toggle=False)
+    await run_power(transport, "9", plan, sleep=AsyncMock())
+    assert [(call[0], call.args) for call in transport.method_calls] == [
+        ("bt_connect", ()),
+        ("bt_connect", ()),
+        ("bt_connect", ()),
+        ("bt_disconnect", ()),
+        ("bt_key", ("HID:0C:0030", KeyAction.TAP, None)),
+    ]
+
+
+async def test_a_failed_step_does_not_stop_the_others() -> None:
+    """The activity engine counts a failed step and goes on; a lost connection stops."""
+    transport = AsyncMock()
+    transport.send_step.side_effect = [HarmonyNgApiError("Command not found"), None]
+    plan = PowerPlan(
+        (PowerStep("IRCommand", "Switched"), PowerStep("IRCommand", "PowerOn")), toggle=False
+    )
+    with pytest.raises(HarmonyNgError, match="1 of 2 power steps were not sent: Switched"):
+        await run_power(transport, "9", plan, sleep=AsyncMock())
+    assert [call.args[1] for call in transport.send_step.call_args_list] == ["Switched", "PowerOn"]
+    transport.send_step.reset_mock()
+    transport.send_step.side_effect = HarmonyNgConnectionError("down")
+    with pytest.raises(HarmonyNgConnectionError):
+        await run_power(transport, "9", plan, sleep=AsyncMock())
+    assert transport.send_step.call_count == 1
 
 
 @enabled
@@ -242,9 +303,9 @@ async def test_turn_on_and_off(
     # The TV has only a toggle: with an unknown state it is sent, as the Hub does
     await call(SERVICE_TURN_ON, TV_POWER)
     assert fake_transport.commands() == [
-        ("send_command", (SOUNDBAR, "PowerOn", CommandAction.TAP, 1)),
-        ("send_command", (SOUNDBAR, "PowerOff", CommandAction.TAP, 1)),
-        ("send_command", (TV, "PowerToggle", CommandAction.TAP, 1)),
+        step(SOUNDBAR, "PowerOn"),
+        step(SOUNDBAR, "PowerOff"),
+        step(TV, "PowerToggle"),
     ]
     fake_transport.calls.clear()
     push_state(fake_transport, state_entry(TV, "on"))
@@ -252,10 +313,8 @@ async def test_turn_on_and_off(
     await call(SERVICE_TURN_ON, TV_POWER)
     assert fake_transport.commands() == []
     await call(SERVICE_TURN_OFF, TV_POWER)
-    assert fake_transport.commands() == [
-        ("send_command", (TV, "PowerToggle", CommandAction.TAP, 1))
-    ]
-    fake_transport.errors["send_command"] = HarmonyNgConnectionError("down")
+    assert fake_transport.commands() == [step(TV, "PowerToggle")]
+    fake_transport.errors["send_step"] = HarmonyNgConnectionError("down")
     with pytest.raises(HomeAssistantError):
         await call(SERVICE_TURN_ON, SOUNDBAR_POWER)
 
@@ -286,10 +345,7 @@ async def test_power_sequence(
         await hass.services.async_call(
             SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: SOUNDBAR_POWER}, blocking=True
         )
-    assert fake_transport.commands() == [
-        ("send_command", (SOUNDBAR, "PowerOn", CommandAction.TAP, 1)),
-        ("send_command", (SOUNDBAR, "VolumeUp", CommandAction.TAP, 1)),
-    ]
+    assert fake_transport.commands() == [step(SOUNDBAR, "PowerOn"), step(SOUNDBAR, "VolumeUp")]
     assert waits == [0.7]
 
 

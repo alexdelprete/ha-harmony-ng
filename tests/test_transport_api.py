@@ -35,6 +35,8 @@ def client() -> Generator[MagicMock]:
             "send_command",
             "ir_raw",
             "bt_key",
+            "bt_connect",
+            "bt_disconnect",
             "rf_wake",
             "rf_sleep",
             "push_config",
@@ -97,6 +99,14 @@ async def test_connect_and_route(client: MagicMock, listener: MagicMock) -> None
     assert listener.send_command.await_count == 3
     listener.bt_key.assert_awaited_once_with("K", action=KeyAction.TAP, target=None)
     client.start_activity.assert_not_awaited()
+    await transport.send_step("d", "c", command_id="c_1", transport="ir", plugin=None, hold_secs=2)
+    listener.send_command.assert_awaited_with(
+        "d", "c", command_id="c_1", transport="ir", plugin=None, hold_secs=2
+    )
+    await transport.bt_connect()
+    await transport.bt_disconnect()
+    client.bt_connect.assert_awaited_once_with()
+    client.bt_disconnect.assert_awaited_once_with()
 
     await transport.ir_send("d", "c", 2, 3)
     await transport.ir_raw(38000, [1, -1], 1, 1)
@@ -148,6 +158,11 @@ async def test_rest_fallback_when_socket_is_down(client: MagicMock, listener: Ma
     client.bt_key.assert_awaited_once_with("K", action=KeyAction.DOWN, target="AA")
     with pytest.raises(HarmonyNgConnectionError):
         await transport.send_command("d", "c", CommandAction.PRESS, 1)
+    # A power step takes fields only the socket has
+    with pytest.raises(HarmonyNgConnectionError):
+        await transport.send_step(
+            "d", "c", command_id=None, transport=None, plugin=None, hold_secs=0
+        )
     transport.set_token(None)
     client.set_token.assert_called_once_with(None)
 

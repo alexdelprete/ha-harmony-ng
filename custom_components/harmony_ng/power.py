@@ -1,17 +1,21 @@
 """Power a configured device on or off as the Hub's activity engine does.
 
-The Hub has no route that powers one device, so this replays what `orch_build_steps` in
-the firmware's `orchestrator_queue.c` does for a device that enters or leaves an
-activity, with the calls the integration already makes:
+The Hub has no route that powers one device yet (Harmony-NG roadmap 3.13), so this replays
+what `orch_build_steps` in the firmware's `orchestrator_queue.c` does for a device that
+enters or leaves an activity, and how `execute_step` in `orchestrator.c` sends each step:
 
 - the device's `powerOnSequence` (`powerOffSequence`) when it has steps;
 - else its `PowerOn` (`PowerOff`) command;
-- else its `PowerToggle` or `Power` command;
+- else the first of its commands named `PowerToggle` or `Power`, in the device's order;
 - nothing for a device with `isPowerAlwaysOn`.
 
-Each step waits its `delay` after it (250 ms for a command without one, 50 ms for a
-`Delay` without one), and a command with a `hold` is pressed for that long. The
-differences from the Hub are listed in `docs/HA_INTEGRATION_SPEC.md` 7.3.
+A command step goes out with its `commandId`, `transport` and `plugin`, and with its `hold`
+as `hold_secs`, so the Hub keeps the key down itself. A `BTCommand` step named `CONNECT`,
+`RECONNECT` or `bt_connect` connects the Bluetooth host, `DISCONNECT` closes the link, any
+other is a key tap. Each step waits its hold and its `delay` after it (250 ms for a command
+without one, 50 ms for a `Delay` without one). A step that fails does not stop the others;
+the failures are reported at the end. The differences from the Hub are listed in
+`docs/HA_INTEGRATION_SPEC.md` 7.3.
 """
 
 from __future__ import annotations
@@ -21,14 +25,18 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Final
 
-from .pyharmonyng import CommandAction, Device, KeyAction, PowerStep
+from .pyharmonyng import Device, HarmonyNgConnectionError, HarmonyNgError, KeyAction, PowerStep
 from .transport import HarmonyNgTransport
 
 COMMAND_DELAY: Final = 0.25
 """Seconds after a command step without a delay, as the activity engine waits."""
 DELAY_STEP: Final = 0.05
 """Seconds of a `Delay` step without a delay."""
+MAX_HOLD: Final = 10.0
+"""Seconds a step's hold is cut to (`HW_HOLD_MAX_MS`, `step_hold_ms`)."""
 TOGGLE_NAMES: Final = ("PowerToggle", "Power")
+BT_CONNECT: Final = frozenset({"connect", "reconnect", "bt_connect"})
+BT_DISCONNECT: Final = "disconnect"
 
 type Sleep = Callable[[float], Awaitable[None]]
 
@@ -39,16 +47,24 @@ class PowerPlan:
 
     steps: tuple[PowerStep, ...]
     toggle: bool
-    """The plan is the device's power toggle: it turns the device off when it is on."""
+    """The plan is the device's power toggle fallback: it turns the device off when it is on.
+
+    A toggle inside a power sequence does not count: the activity engine sends a sequence
+    whole, whatever the device's state.
+    """
 
 
-def _own_command(device: Device, *names: str) -> str | None:
-    """Return the device's own spelling of the first of `names` it has, ignoring case."""
-    for name in names:
-        wanted = name.casefold()
-        for command in device.commands:
-            if command.casefold() == wanted:
-                return command
+def _own_command(device: Device, *names: str) -> PowerStep | None:
+    """Return a step for the first of the device's commands named one of `names`.
+
+    The device's own order decides, ignoring case, as `orch_build_steps` looks them up; the
+    step carries the command's id.
+    """
+    wanted = {name.casefold() for name in names}
+    for index, command in enumerate(device.commands):
+        if command.casefold() in wanted:
+            command_id = device.command_ids[index] if index < len(device.command_ids) else None
+            return PowerStep("IRCommand", command, command_id=command_id)
     return None
 
 
@@ -61,10 +77,10 @@ def power_plan(device: Device, on: bool) -> PowerPlan | None:
         return PowerPlan(sequence, toggle=False)
     discrete = _own_command(device, "PowerOn" if on else "PowerOff")
     if discrete is not None:
-        return PowerPlan((PowerStep("IRCommand", discrete),), toggle=False)
+        return PowerPlan((discrete,), toggle=False)
     toggle = _own_command(device, *TOGGLE_NAMES)
     if toggle is not None:
-        return PowerPlan((PowerStep("IRCommand", toggle),), toggle=True)
+        return PowerPlan((toggle,), toggle=True)
     return None
 
 
@@ -93,8 +109,14 @@ async def run_power(
     *,
     sleep: Sleep | None = None,
 ) -> None:
-    """Send the plan's steps, waiting between them as the activity engine does."""
+    """Send the plan's steps, waiting between them as the activity engine does.
+
+    Raises:
+        HarmonyNgConnectionError: the connection to the Hub was lost; the rest is not sent.
+        HarmonyNgError: one or more steps failed; every other step was sent.
+    """
     sleep = sleep or asyncio.sleep
+    failed: list[str] = []
     for index, step in enumerate(plan.steps):
         last = index == len(plan.steps) - 1
         kind = step.type.casefold()
@@ -102,13 +124,37 @@ async def run_power(
             if not last:
                 await sleep(step.delay_ms / 1000 if step.delay_ms else DELAY_STEP)
             continue
-        if kind == "btcommand":
-            await transport.bt_key(step.command, KeyAction.TAP, None)
-        elif step.hold_ms:
-            await transport.send_command(device_id, step.command, CommandAction.PRESS, 1)
-            await sleep(step.hold_ms / 1000)
-            await transport.send_command(device_id, step.command, CommandAction.RELEASE, 1)
-        else:
-            await transport.send_command(device_id, step.command, CommandAction.TAP, 1)
+        hold = 0.0
+        try:
+            if kind == "btcommand":
+                # A Bluetooth step keeps no hold, and in a power sequence it has no device:
+                # its host is the default one (orchestrator_queue.c, orchestrator.c)
+                name = step.command.casefold()
+                if name in BT_CONNECT:
+                    await transport.bt_connect()
+                elif name == BT_DISCONNECT:
+                    await transport.bt_disconnect()
+                elif step.command:
+                    await transport.bt_key(step.command, KeyAction.TAP, None)
+            else:
+                hold = min(step.hold_ms / 1000, MAX_HOLD)
+                await transport.send_step(
+                    device_id,
+                    step.command,
+                    command_id=step.command_id,
+                    transport=step.transport,
+                    plugin=step.plugin,
+                    hold_secs=hold,
+                )
+        except HarmonyNgConnectionError:
+            raise
+        except HarmonyNgError as err:
+            # The activity engine counts a failed step and goes on (orchestrator.c)
+            failed.append(f"{step.command}: {err}")
         if not last:
-            await sleep(step.delay_ms / 1000 if step.delay_ms else COMMAND_DELAY)
+            # The delay runs from the end of the step, the hold included
+            await sleep(hold + (step.delay_ms / 1000 if step.delay_ms else COMMAND_DELAY))
+    if failed:
+        raise HarmonyNgError(
+            f"{len(failed)} of {len(plan.steps)} power steps were not sent: {'; '.join(failed)}"
+        )
