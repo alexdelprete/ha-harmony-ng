@@ -98,6 +98,12 @@ class ApiTransport:
         """Receive the bridge's frames from now on; None drops them."""
         self._on_bridge_frame = handler
 
+    def _snapshot(self, snapshot: Snapshot) -> None:
+        """Keep the hub status of every reconnect: a Hub updated meanwhile has new capabilities."""
+        self._status = snapshot.hub
+        if self._on_snapshot is not None:
+            self._on_snapshot(snapshot)
+
     def _bridge_frame(self, frame: Mapping[str, Any]) -> None:
         if self._on_bridge_frame is not None:
             self._on_bridge_frame(frame)
@@ -134,7 +140,7 @@ class ApiTransport:
             token=self._token,
             on_event=self._on_event,
             on_connection=self._on_connection,
-            on_snapshot=self._on_snapshot,
+            on_snapshot=self._snapshot,
             on_bridge_frame=self._bridge_frame,
         )
         snapshot = await listener.start()
@@ -204,6 +210,36 @@ class ApiTransport:
     async def ir_raw(self, frequency: int, timings: Sequence[int], port: int, repeats: int) -> None:
         """Send raw infrared timings over REST."""
         await self._client.ir_raw(frequency, timings, port=port, repeats=repeats)
+
+    async def send_step(
+        self,
+        device_id: str,
+        command: str,
+        *,
+        command_id: str | None,
+        transport: str | None,
+        plugin: str | None,
+        hold_secs: float,
+    ) -> None:
+        """Send one step of a power sequence on the socket, which alone takes all its fields."""
+        if self._listener is None or not self._listener.connected:
+            raise HarmonyNgConnectionError("the WebSocket is not connected")
+        await self._listener.send_command(
+            device_id,
+            command,
+            command_id=command_id,
+            transport=transport,
+            plugin=plugin,
+            hold_secs=hold_secs,
+        )
+
+    async def bt_connect(self) -> None:
+        """Connect the default Bluetooth host, over REST."""
+        await self._client.bt_connect()
+
+    async def bt_disconnect(self) -> None:
+        """Close every Bluetooth host link, over REST."""
+        await self._client.bt_disconnect()
 
     async def bt_key(self, key: str, action: KeyAction, target: str | None) -> None:
         """Send a Bluetooth HID key."""

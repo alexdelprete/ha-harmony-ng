@@ -35,6 +35,8 @@ def client() -> Generator[MagicMock]:
             "send_command",
             "ir_raw",
             "bt_key",
+            "bt_connect",
+            "bt_disconnect",
             "rf_wake",
             "rf_sleep",
             "push_config",
@@ -97,6 +99,14 @@ async def test_connect_and_route(client: MagicMock, listener: MagicMock) -> None
     assert listener.send_command.await_count == 3
     listener.bt_key.assert_awaited_once_with("K", action=KeyAction.TAP, target=None)
     client.start_activity.assert_not_awaited()
+    await transport.send_step("d", "c", command_id="c_1", transport="ir", plugin=None, hold_secs=2)
+    listener.send_command.assert_awaited_with(
+        "d", "c", command_id="c_1", transport="ir", plugin=None, hold_secs=2
+    )
+    await transport.bt_connect()
+    await transport.bt_disconnect()
+    client.bt_connect.assert_awaited_once_with()
+    client.bt_disconnect.assert_awaited_once_with()
 
     await transport.ir_send("d", "c", 2, 3)
     await transport.ir_raw(38000, [1, -1], 1, 1)
@@ -148,6 +158,11 @@ async def test_rest_fallback_when_socket_is_down(client: MagicMock, listener: Ma
     client.bt_key.assert_awaited_once_with("K", action=KeyAction.DOWN, target="AA")
     with pytest.raises(HarmonyNgConnectionError):
         await transport.send_command("d", "c", CommandAction.PRESS, 1)
+    # A power step takes fields only the socket has
+    with pytest.raises(HarmonyNgConnectionError):
+        await transport.send_step(
+            "d", "c", command_id=None, transport=None, plugin=None, hold_secs=0
+        )
     transport.set_token(None)
     client.set_token.assert_called_once_with(None)
 
@@ -183,3 +198,23 @@ async def test_update_and_capture(client: MagicMock, listener: MagicMock) -> Non
     listener.connected = False
     await transport.ir_capture(False)
     client.ir_capture.assert_awaited_once_with(False)
+
+
+async def test_capabilities_follow_every_snapshot(client: MagicMock) -> None:
+    """A reconnect's snapshot replaces the status: a Hub updated meanwhile has new capabilities."""
+    seen: list[Snapshot] = []
+    with patch("custom_components.harmony_ng.transport.api.HarmonyNgListener") as cls:
+        instance = MagicMock()
+        instance.start = AsyncMock(return_value=Snapshot.from_json(load_json("snapshot")))
+        cls.return_value = instance
+        transport = make_transport()
+        transport.set_callbacks(
+            on_event=lambda _: None, on_connection=lambda _: None, on_snapshot=seen.append
+        )
+        await transport.connect()
+        on_snapshot = cls.call_args.kwargs["on_snapshot"]
+    assert "device_state_reports" not in transport.capabilities
+    updated = Snapshot.from_json(load_json("device_state/snapshot"))
+    on_snapshot(updated)
+    assert seen == [updated]
+    assert "device_state_reports" in transport.capabilities

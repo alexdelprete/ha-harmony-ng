@@ -48,6 +48,13 @@ no longer speak the Logitech protocol.
 - Each configured device is a child device of the Hub with its own `remote` entity and one button
   per command it knows. The command buttons are disabled by default; enable the ones you use.
   They send a command from Home Assistant; they do not show commands the Hub sends by itself.
+- A configured device that the Hub's activities power on and off also has a Power `switch`, and
+  one with input commands (named `Input<Name>`, such as `InputHdmi1`) an Input `select`. Both are
+  disabled by default. The switch powers the device as the Hub's activities do: its power on or
+  off sequence, else `PowerOn` or `PowerOff`, else its power toggle. On firmware with device
+  state (Harmony-NG `device_state`), the switch shows the power the Hub reports for the device,
+  and the select its input when the Hub reports one of the input commands' names; otherwise the
+  state is assumed.
 - Each MQTT-type device (a "virtual" device whose commands the Hub publishes on MQTT) has a
   Commands `event` entity that fires on every command the Hub sends to it, whether from a remote
   key, an activity step, the Hub's web UI or Home Assistant, so Home Assistant can act on it.

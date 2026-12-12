@@ -10,6 +10,7 @@ from .models import (
     ActivityProgress,
     ActivityState,
     BtStatus,
+    DeviceState,
     HaBridgeStatus,
     IrSignal,
     JsonDict,
@@ -23,6 +24,7 @@ from .models import (
     _opt_str,
     _opt_version,
     _update_state,
+    device_states,
 )
 
 
@@ -125,6 +127,14 @@ class HaBridgeEvent(HubEvent):
 
 
 @dataclass(frozen=True, slots=True)
+class DeviceStateEvent(HubEvent):
+    """Device state entries that changed, each whole, and devices that left the list (13.5)."""
+
+    devices: tuple[DeviceState, ...]
+    removed: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class MqttStatusEvent(HubEvent):
     """The Hub's MQTT client connected, dropped, or its settings were saved."""
 
@@ -144,6 +154,7 @@ EVENT_MQTT_STATUS: Final = "mqtt_status"
 EVENT_UPDATE_STATE: Final = "update_state"
 EVENT_SLEEP_TIMER: Final = "sleep_timer"
 EVENT_HA_BRIDGE: Final = "ha_bridge"
+EVENT_DEVICE_STATE: Final = "device_state"
 
 
 def _activity_state(header: HubEvent, data: JsonDict) -> HubEvent:
@@ -215,6 +226,19 @@ def _ha_bridge(header: HubEvent, data: JsonDict) -> HubEvent:
     return HaBridgeEvent(header.type, header.seq, header.ts, status=HaBridgeStatus.from_json(data))
 
 
+def _device_state(header: HubEvent, data: JsonDict) -> HubEvent:
+    items = [item for item in _list(data, "devices") if isinstance(item, Mapping)]
+    return DeviceStateEvent(
+        header.type,
+        header.seq,
+        header.ts,
+        devices=device_states(items),
+        removed=tuple(
+            str(item["device"]) for item in items if item.get("removed") and item.get("device")
+        ),
+    )
+
+
 def _sleep_timer(header: HubEvent, data: JsonDict) -> HubEvent:
     return SleepTimerEvent(header.type, header.seq, header.ts, timer=SleepTimer.from_json(data))
 
@@ -232,6 +256,7 @@ _PARSERS: Final[Mapping[str, Callable[[HubEvent, JsonDict], HubEvent]]] = {
     EVENT_UPDATE_STATE: _update_state_event,
     EVENT_SLEEP_TIMER: _sleep_timer,
     EVENT_HA_BRIDGE: _ha_bridge,
+    EVENT_DEVICE_STATE: _device_state,
 }
 
 EVENT_TYPES: Final = frozenset(_PARSERS)

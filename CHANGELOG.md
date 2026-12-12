@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   commands as service calls, each answered within 1.5 seconds. Repairs say when the Hub
   refuses the export. Needs firmware with the bridge, authentication on and an admin token;
   nothing changes for entries that export nothing.
+- A Power switch and an Input select per configured device, disabled by default (Harmony-NG
+  roadmap 4.7). The switch powers the device as the Hub's activities do and shows the power the
+  Hub reports for it (device state, firmware with `device_state`); the select sends the
+  device's `Input<Name>` commands. Without a known state the switch's state is assumed.
 
 ### Changed
 

@@ -71,6 +71,9 @@
     "select": {
       "activity": {
         "default": "mdi:television-play"
+      },
+      "device_input": {
+        "default": "mdi:video-input-hdmi"
       }
     },
     "sensor": {
@@ -100,6 +103,11 @@
       },
       "sleep_timer": {
         "default": "mdi:timer-sand"
+      }
+    },
+    "switch": {
+      "device_power": {
+        "default": "mdi:power"
       }
     },
     "update": {

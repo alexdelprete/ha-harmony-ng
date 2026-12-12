@@ -104,6 +104,24 @@ class HarmonyNgTransport(Protocol):
     async def ir_raw(self, frequency: int, timings: Sequence[int], port: int, repeats: int) -> None:
         """Send raw infrared timings."""
 
+    async def send_step(
+        self,
+        device_id: str,
+        command: str,
+        *,
+        command_id: str | None,
+        transport: str | None,
+        plugin: str | None,
+        hold_secs: float,
+    ) -> None:
+        """Send one command step of a device's power sequence, as the activity engine does."""
+
+    async def bt_connect(self) -> None:
+        """Connect the default Bluetooth host."""
+
+    async def bt_disconnect(self) -> None:
+        """Close every Bluetooth host link."""
+
     async def bt_key(self, key: str, action: KeyAction, target: str | None) -> None:
         """Send a Bluetooth HID key."""
 

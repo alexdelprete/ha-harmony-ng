@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 import logging
 
@@ -26,6 +26,7 @@ from .const import (
     MANUFACTURER,
     MODEL_HUB,
 )
+from .power import can_power, input_commands
 from .pyharmonyng import (
     POWER_OFF_ACTIVITY_ID,
     Activity,
@@ -36,6 +37,8 @@ from .pyharmonyng import (
     BtStatusEvent,
     ButtonEvent,
     ConfigChangedEvent,
+    DeviceState,
+    DeviceStateEvent,
     HaBridgeEvent,
     HaBridgeStatus,
     HarmonyNgAuthError,
@@ -75,6 +78,9 @@ type RekeyListener = Callable[[str, str], None]
 DEFAULT_REMOTE_NAME = "Harmony remote"
 BT_HOST_UNIQUE_ID_INFIX = "_bt_host_"
 COMMAND_UNIQUE_ID_INFIX = "_command_"
+# The power switch and input select of a configured device (roadmap 4.7)
+DEVICE_POWER_UNIQUE_ID_SUFFIX = "_power"
+DEVICE_INPUT_UNIQUE_ID_SUFFIX = "_input"
 # The button event entity of an MQTT-type device
 DEVICE_EVENT_UNIQUE_ID_SUFFIX = "_commands"
 # The source the Hub gives a command it sent to an MQTT-type device (hw_action.c)
@@ -147,6 +153,8 @@ class HubState:
     """When the running timer ends, from its remaining time on arrival (not the Hub's clock)."""
     ha_bridge: HaBridgeStatus | None = None
     """The Home Assistant bridge status (API.md 12.6); None while the firmware has none."""
+    device_state: Mapping[str, DeviceState] = field(default_factory=dict)
+    """The state of each device with a state source, by device id (API.md 13.5)."""
 
     def activity_name(self, activity_id: str) -> str | None:
         """Return the name of an activity, or None for power off and unknown ids."""
@@ -164,6 +172,10 @@ class HubState:
     def slot(self, number: int) -> RfSlot | None:
         """Return the RF slot with that number."""
         return self.rf.slot(number)
+
+    def state_of(self, device_id: str) -> DeviceState | None:
+        """Return the state the Hub keeps for the device, None when it keeps none."""
+        return self.device_state.get(device_id)
 
     def has(self, capability: str) -> bool:
         """Return whether the Hub lists the capability."""
@@ -370,6 +382,14 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
         """Return the unique id of a configured device's command button."""
         return f"{self.child_identifier(device_id)}{COMMAND_UNIQUE_ID_INFIX}{command}"
 
+    def device_power_unique_id(self, device_id: str) -> str:
+        """Return the unique id of a configured device's power switch."""
+        return f"{self.child_identifier(device_id)}{DEVICE_POWER_UNIQUE_ID_SUFFIX}"
+
+    def device_input_unique_id(self, device_id: str) -> str:
+        """Return the unique id of a configured device's input select."""
+        return f"{self.child_identifier(device_id)}{DEVICE_INPUT_UNIQUE_ID_SUFFIX}"
+
     def device_event_unique_id(self, device_id: str) -> str:
         """Return the unique id of an MQTT-type device's button event entity."""
         return f"{self.child_identifier(device_id)}{DEVICE_EVENT_UNIQUE_ID_SUFFIX}"
@@ -564,6 +584,7 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
             sleep_timer=snapshot.sleep_timer,
             sleep_timer_ends_at=_sleep_timer_ends_at(snapshot.sleep_timer, now),
             ha_bridge=snapshot.ha_bridge,
+            device_state={state.device: state for state in snapshot.device_state or ()},
         )
 
     def _apply_event(self, state: HubState, event: HubEvent) -> HubState:
@@ -605,6 +626,12 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
                 update_run=event.run,
             )
             return replace(state, hub=hub, received_at=now)
+        if isinstance(event, DeviceStateEvent):
+            states = dict(state.device_state)
+            for device_id in event.removed:
+                states.pop(device_id, None)
+            states.update((entry.device, entry) for entry in event.devices)
+            return replace(state, device_state=states, received_at=now)
         if isinstance(event, HaBridgeEvent):
             return replace(state, ha_bridge=event.status, received_at=now)
         if isinstance(event, IrCaptureEvent):
@@ -799,6 +826,25 @@ class HarmonyNgCoordinator(DataUpdateCoordinator[HubState]):
                 },
                 infix=COMMAND_UNIQUE_ID_INFIX,
             )
+            prefix = f"{self.hub_id}:{DEVICE_IDENTIFIER_PREFIX}:"
+            self._remove_stale_entities(
+                Platform.SWITCH,
+                prefix,
+                {
+                    self.device_power_unique_id(device.id)
+                    for device in new.inventory.devices
+                    if can_power(device)
+                },
+            )
+            self._remove_stale_entities(
+                Platform.SELECT,
+                prefix,
+                {
+                    self.device_input_unique_id(device.id)
+                    for device in new.inventory.devices
+                    if input_commands(device)
+                },
+            )
             self._remove_stale_entities(
                 Platform.EVENT,
                 f"{self.hub_id}:{DEVICE_IDENTIFIER_PREFIX}:",
@@ -921,8 +967,19 @@ def _sleep_timer_ends_at(timer: SleepTimer | None, now: datetime) -> datetime | 
     return timer.ends_at
 
 
-def _inventory_keys(state: HubState) -> set[tuple[str, tuple[str, ...], bool]]:
-    return {(device.id, tuple(device.commands), device.mqtt) for device in state.inventory.devices}
+def _inventory_keys(state: HubState) -> set[tuple[object, ...]]:
+    """Return what decides a configured device's entities: commands, MQTT, power settings."""
+    return {
+        (
+            device.id,
+            tuple(device.commands),
+            device.mqtt,
+            device.power_always_on,
+            device.power_on_sequence,
+            device.power_off_sequence,
+        )
+        for device in state.inventory.devices
+    }
 
 
 def _own_identifiers(device: dr.DeviceEntry | dr.ChildDeviceEntry) -> set[str]:

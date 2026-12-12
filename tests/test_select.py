@@ -1,4 +1,4 @@
-"""Tests for the activity select."""
+"""Tests for the activity select and the device input select."""
 
 from __future__ import annotations
 
@@ -29,6 +29,7 @@ def only_select() -> None:
         yield
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_entity(
     hass: HomeAssistant,
     init_integration: MockConfigEntry,

@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any, Self
+from typing import Any, Final, Self
 
 from .capabilities import MIN_API_VERSION
 from .exceptions import HarmonyNgUnsupportedError
@@ -128,6 +128,13 @@ def _bool(data: JsonDict, *keys: str, default: bool = False) -> bool:
 def _opt_bool(data: JsonDict, key: str) -> bool | None:
     value = data.get(key)
     return value if isinstance(value, bool) else None
+
+
+def _opt_float(data: JsonDict, key: str) -> float | None:
+    value = data.get(key)
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value)
 
 
 def _list(data: JsonDict, *keys: str) -> list[Any]:
@@ -366,6 +373,53 @@ def _is_mqtt_device(data: JsonDict) -> bool:
 
 
 @dataclass(frozen=True, slots=True)
+class PowerStep:
+    """One step of a device's `powerOnSequence` or `powerOffSequence`.
+
+    As `config_store.c` loads it: the type is `IRCommand` unless given (any command of the
+    device, whatever its transport), `Delay` or `BTCommand`; `delay` and `hold` are
+    milliseconds. The step names one of the device's own commands, by name and, when the
+    configuration has them, by `commandId`, `transport` and `plugin`, which pick one command
+    among several of that name (`parse_steps`).
+    """
+
+    type: str
+    command: str
+    delay_ms: int = 0
+    hold_ms: int = 0
+    command_id: str | None = None
+    transport: str | None = None
+    plugin: str | None = None
+
+    @classmethod
+    def from_json(cls, data: JsonDict) -> Self:
+        """Build from one item of a power sequence."""
+        return cls(
+            type=_str(data, "type", default="IRCommand") or "IRCommand",
+            command=_str(data, "command"),
+            delay_ms=max(0, _int(data, "delay")),
+            hold_ms=max(0, _int(data, "hold")),
+            command_id=_str(data, "commandId") or None,
+            transport=_str(data, "transport") or None,
+            plugin=_str(data, "plugin") or None,
+        )
+
+
+def _power_always_on(data: JsonDict) -> bool:
+    """Return `isPowerAlwaysOn` as `config_store.c` reads it: true, or a number above 0."""
+    value = data.get("isPowerAlwaysOn")
+    if value is True:
+        return True
+    return isinstance(value, int | float) and not isinstance(value, bool) and int(value) > 0
+
+
+def _power_steps(data: JsonDict, key: str) -> tuple[PowerStep, ...]:
+    return tuple(
+        PowerStep.from_json(item) for item in _list(data, key) if isinstance(item, Mapping)
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class Device:
     """A configured device with the names of its commands."""
 
@@ -381,18 +435,28 @@ class Device:
     as a `button` event without a slot."""
     ha_key: str | None = None
     """The catalog key of a `HomeAssistant` device (API.md 12.3), None for other devices."""
+    state_source: str | None = None
+    """How the Hub knows the device's state (API.md 13.1); None means `assumed`."""
+    power_always_on: bool = False
+    """`isPowerAlwaysOn`: the activity engine never powers the device on or off."""
+    power_on_sequence: tuple[PowerStep, ...] = ()
+    power_off_sequence: tuple[PowerStep, ...] = ()
+    command_ids: tuple[str | None, ...] = ()
+    """The `id` of each command, in the order of `commands`; None where it has none."""
 
     @classmethod
     def from_json(cls, data: JsonDict) -> Self:
         """Build from one item of `GET /api/inventory`.
 
-        The inventory lists commands as objects with the raw code; only the name is kept.
+        The inventory lists commands as objects with the raw code; the name and the id are
+        kept.
         """
-        names = tuple(
-            name
+        items = [
+            (name, _opt_str(item, "id"))
             for item in _list(data, "commands")
             if isinstance(item, Mapping) and (name := _opt_str(item, "name")) is not None
-        )
+        ]
+        names = tuple(name for name, _ in items)
         return cls(
             id=_str(data, "id"),
             name=_str(data, "name", "label"),
@@ -403,6 +467,11 @@ class Device:
             commands=names,
             mqtt=_is_mqtt_device(data),
             ha_key=_opt_str(_dict(data, "ha"), "key"),
+            state_source=_opt_str(data, "stateSource"),
+            power_always_on=_power_always_on(data),
+            power_on_sequence=_power_steps(data, "powerOnSequence"),
+            power_off_sequence=_power_steps(data, "powerOffSequence"),
+            command_ids=tuple(command_id for _, command_id in items),
         )
 
     def has_command(self, command: str) -> bool:
@@ -714,6 +783,63 @@ class AuthInfo:
         return self.role == "admin"
 
 
+POWER_ON: Final = "on"
+POWER_OFF: Final = "off"
+POWER_UNKNOWN: Final = "unknown"
+
+
+@dataclass(frozen=True, slots=True)
+class DeviceState:
+    """The state the Hub keeps for a device with a state source (API.md 13.5).
+
+    `power` is `on`, `off` or `unknown`; every other field is None while not known.
+    The display fields (`volume` to `level`) exist for the `ha` and `plugin` sources only.
+    """
+
+    device: str
+    source: str
+    available: bool
+    power: str
+    input: str | None = None
+    volume: float | None = None
+    muted: bool | None = None
+    playing: str | None = None
+    app: str | None = None
+    level: float | None = None
+    since: datetime | None = None
+    age: int | None = None
+
+    @classmethod
+    def from_json(cls, data: JsonDict) -> Self:
+        """Build from one entry of `GET /api/device-state`, the event or the snapshot."""
+        power = _str(data, "power")
+        return cls(
+            device=_str(data, "device"),
+            source=_str(data, "source"),
+            available=_bool(data, "available"),
+            power=power if power in (POWER_ON, POWER_OFF) else POWER_UNKNOWN,
+            input=_opt_str(data, "input"),
+            volume=_opt_float(data, "volume"),
+            muted=_opt_bool(data, "muted"),
+            playing=_opt_str(data, "playing"),
+            app=_opt_str(data, "app"),
+            level=_opt_float(data, "level"),
+            since=_opt_epoch(data, "since"),
+            age=_opt_int(data, "age"),
+        )
+
+
+def device_states(data: Any) -> tuple[DeviceState, ...]:
+    """Return the entries of a device state list, those without a device id left out."""
+    if not isinstance(data, list):
+        return ()
+    return tuple(
+        DeviceState.from_json(item)
+        for item in data
+        if isinstance(item, Mapping) and _str(item, "device") and not item.get("removed")
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class Snapshot:
     """Everything the Hub knows, sent after a WebSocket connect."""
@@ -730,6 +856,8 @@ class Snapshot:
     """The sleep timer's state; None on firmware without the timer (no `sleep_timer` key)."""
     ha_bridge: HaBridgeStatus | None = None
     """The Home Assistant bridge status; None on firmware without the bridge."""
+    device_state: tuple[DeviceState, ...] | None = None
+    """Every device with a state source (API.md 13.5); None on firmware without it."""
 
     @classmethod
     def from_json(cls, data: JsonDict) -> Self:
@@ -754,6 +882,7 @@ class Snapshot:
             ha_bridge=(
                 HaBridgeStatus.from_json(_dict(data, "ha_bridge")) if "ha_bridge" in data else None
             ),
+            device_state=(device_states(data["device_state"]) if "device_state" in data else None),
         )
 
     def with_gap(self, gap: bool) -> Snapshot:

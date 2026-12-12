@@ -217,6 +217,9 @@
     "select": {
       "activity": {
         "name": "Activity"
+      },
+      "device_input": {
+        "name": "Input"
       }
     },
     "sensor": {
@@ -267,6 +270,11 @@
       },
       "battery_reported_at": {
         "name": "Last battery report"
+      }
+    },
+    "switch": {
+      "device_power": {
+        "name": "Power"
       }
     },
     "update": {

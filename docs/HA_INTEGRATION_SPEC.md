@@ -705,3 +705,48 @@ run as service calls. State reports (12.5, step 3) and the remote's part (step 2
 - **Tests.** `tests/bridge_hub.py` is a fake Hub with the Hub side of section 12 (capability, admin auth, the one
   instance rule, every catalog rule and refusal, `ha_command` out, the result in, the status); `test_bridge_hub.py`
   pins it to the section's example frames. `test_bridge.py` runs the real transport against it.
+
+### 7.3 Power switch and input select per configured device (roadmap 4.7)
+
+Each configured device the Hub's activity engine can power on and off has a Power switch, and each
+device with input commands an Input select. Both are disabled by default, are created and removed
+with the inventory, and are fed by the device state the Hub publishes (Harmony-NG `docs/API.md`
+13.5: the snapshot's `device_state` and the `device_state` event), never by polling.
+
+- **State.** The switch is on or off when the Hub's entry for the device says `on` or `off` and the
+  device is `available`; otherwise its state is assumed (`assumed_state`, no state). The select's
+  current option is the reported `input` when it is, without case, the name of one of its input
+  commands, else none: the Hub keeps no list of a device's inputs yet (13.4, `input`), and a
+  Home Assistant source name such as "HDMI 2" is not a command name. A list per device (a name
+  and its command) is agreed in Harmony-NG #452 as roadmap 3.14, announced by the capability
+  `device_inputs`; with it, the options become the input names, and the integration maps Home
+  Assistant's sources to them or reports no input (a name not in the list refuses the entry).
+- **Power.** `power.py` replays `orch_build_steps` of the firmware's `orchestrator_queue.c` and
+  `execute_step` of `orchestrator.c`: the device's `powerOnSequence` (`powerOffSequence`) when it
+  has steps, else `PowerOn` (`PowerOff`), else the first command named `PowerToggle` or `Power` in
+  the device's own order; a device with `isPowerAlwaysOn`, or without a way to power both on and
+  off, gets no switch. A command step goes out on the socket with its `commandId`, `transport` and
+  `plugin` (a `PowerOn`, `PowerOff` or toggle step with the command's `id`), and with its `hold`,
+  cut to 10 s, as `hold_secs`: the Hub keeps the key down itself. A `BTCommand` step named
+  `CONNECT`, `RECONNECT` or `bt_connect` connects the default Bluetooth host (`POST
+  /api/bt-connect`), `DISCONNECT` closes every host link, any other name is a key tap; in a power
+  sequence a Bluetooth step has no device, so the default host is the Hub's choice too. A step
+  waits its hold and then its `delay` (250 ms for a command, 50 ms for a `Delay`, none after the
+  last step). A step that fails does not stop the others, as in the activity engine; the call
+  fails at the end, naming the steps. A lost connection stops it at once.
+- **Toggles.** The toggle fallback (`PowerToggle` or `Power`, no sequence) is sent only when the
+  known state differs (design section 5.3); with an unknown state it is sent, as the Hub does. A
+  toggle inside a power sequence is always sent, as the activity engine sends a sequence whole.
+  A toggle just sent counts as the device's power until the Hub shows the result, for 10 s at
+  most, so a second call meanwhile does not toggle the device back. Calls on one switch run one
+  after the other; different devices power up side by side (`PARALLEL_UPDATES = 0`).
+- **Differences from the Hub.** There is no API route that powers one device yet, so the
+  integration sends the steps itself, and: it does not close the device's Bluetooth link after
+  powering it off, as the activity engine does; the `interDeviceDelay` and the warm-up
+  (`powerOnDelay`) are not waited, as nothing follows the power step; and the toggle fallback is
+  skipped when the state is known, which the activity engine does only with roadmap 3.6.
+  Harmony-NG roadmap 3.13 adds a route that powers one device with the Hub's own steps, announced
+  by the capability `device_power`; once a Hub has it, the switch can call it and drop the replay.
+- **Inputs.** The select's options are the device's commands named `Input<Name>` (design
+  section 6); a bare `Input` command (a key that cycles inputs) is not one. Choosing an option sends
+  that command.

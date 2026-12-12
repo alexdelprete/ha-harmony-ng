@@ -152,6 +152,24 @@ class FakeTransport:
     async def ir_raw(self, frequency: int, timings: Sequence[int], port: int, repeats: int) -> None:
         self._record("ir_raw", frequency, list(timings), port, repeats)
 
+    async def send_step(
+        self,
+        device_id: str,
+        command: str,
+        *,
+        command_id: str | None,
+        transport: str | None,
+        plugin: str | None,
+        hold_secs: float,
+    ) -> None:
+        self._record("send_step", device_id, command, command_id, transport, plugin, hold_secs)
+
+    async def bt_connect(self) -> None:
+        self._record("bt_connect")
+
+    async def bt_disconnect(self) -> None:
+        self._record("bt_disconnect")
+
     async def bt_key(self, key: str, action: KeyAction, target: str | None) -> None:
         self._record("bt_key", key, action, target)
 
