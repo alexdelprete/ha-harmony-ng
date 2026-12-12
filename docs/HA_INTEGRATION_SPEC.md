@@ -717,7 +717,10 @@ with the inventory, and are fed by the device state the Hub publishes (Harmony-N
   device is `available`; otherwise its state is assumed (`assumed_state`, no state). The select's
   current option is the reported `input` when it is, without case, the name of one of its input
   commands, else none: the Hub keeps no list of a device's inputs yet (13.4, `input`), and a
-  Home Assistant source name such as "HDMI 2" is not a command name.
+  Home Assistant source name such as "HDMI 2" is not a command name. A list per device (a name
+  and its command) is agreed in Harmony-NG #452 as roadmap 3.14, announced by the capability
+  `device_inputs`; with it, the options become the input names, and the integration maps Home
+  Assistant's sources to them or reports no input (a name not in the list refuses the entry).
 - **Power.** `power.py` replays `orch_build_steps` of the firmware's `orchestrator_queue.c`: the
   device's `powerOnSequence` (`powerOffSequence`) when it has steps, else `PowerOn` (`PowerOff`),
   else `PowerToggle` or `Power`; a device with `isPowerAlwaysOn`, or without a way to power both on
@@ -731,6 +734,8 @@ with the inventory, and are fed by the device state the Hub publishes (Harmony-N
   command by device and name, and the Hub picks the command's transport); the `interDeviceDelay`
   and the warm-up (`powerOnDelay`) are not waited, as nothing follows the power step; and a toggle
   is skipped when the state is known, which the activity engine does only with roadmap 3.6.
+  Harmony-NG roadmap 3.13 adds a route that powers one device with the Hub's own steps, announced
+  by the capability `device_power`; once a Hub has it, the switch can call it and drop the replay.
 - **Inputs.** The select's options are the device's commands named `Input<Name>` (design
   section 6); a bare `Input` command (a key that cycles inputs) is not one. Choosing an option sends
   that command.
