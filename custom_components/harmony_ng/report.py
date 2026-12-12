@@ -164,6 +164,7 @@ class StateReporter:
         self._entity_ids: frozenset[str] = frozenset()
         self._sending = False
         self._again = False
+        self._stopped = False
         self._asked_bridge = False
         # The Hub's bridge status as last seen: the stored instance and the device counts
         self._bridge_seen: tuple[str | None, int, int] | None = None
@@ -300,7 +301,8 @@ class StateReporter:
     @callback
     def _schedule(self, delay: float) -> None:
         """Report in `delay` seconds, unless a report is already due sooner."""
-        if not self._wanted():
+        if self._stopped or not self._wanted():
+            # Unloaded: a report on its way when the entry unloads arms nothing after it
             return
         due = self._clock() + delay
         if self._unsub_timer is not None and self._due is not None and self._due <= due:
@@ -324,6 +326,7 @@ class StateReporter:
 
     @callback
     def _stop(self) -> None:
+        self._stopped = True
         self._cancel_timer()
         if self._unsub_states is not None:
             self._unsub_states()

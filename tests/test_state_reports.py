@@ -866,3 +866,42 @@ async def test_a_report_due_while_one_is_on_its_way(
     states = reports_transport.bridge_requests[1][1]["states"]
     assert [s["device"] for s in states] == [TV, SOUNDBAR]
     await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_nothing_after_unload(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    reports_transport: FakeTransport,
+    tv: er.RegistryEntry,
+    clock: list[float],
+) -> None:
+    """A report on its way at unload, with another due after it: no timer, no task after it."""
+    release = asyncio.Event()
+
+    async def slow(action: str, fields: Any, **_: Any) -> dict[str, Any]:
+        reports_transport.bridge_requests.append((action, fields))
+        await release.wait()
+        return {"type": "ack", "ok": True, "accepted": 1, "rejected": []}
+
+    with patch.object(reports_transport, "bridge_request", slow):
+        entry = await set_up_fake(hass, mock_config_entry, {TV: tv.id})
+        await until(lambda: reports_transport.bridge_requests)
+        hass.states.async_set("media_player.tv", "off")
+        clock[0] += 2.1
+        later(hass, 2.1)
+        await hass.async_block_till_done()
+        the_reporter = reporter(entry)
+        assert the_reporter._again
+        sends: list[None] = []
+
+        async def counted() -> None:
+            sends.append(None)
+
+        with patch.object(the_reporter, "_send", counted):
+            await hass.config_entries.async_unload(entry.entry_id)
+            clock[0] += 31
+            later(hass, 31)
+            await hass.async_block_till_done()
+    assert sends == []
+    assert len(reports_transport.bridge_requests) == 1
+    assert the_reporter._unsub_timer is None
