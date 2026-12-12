@@ -164,6 +164,8 @@ class StateReporter:
         self._sending = False
         self._again = False
         self._asked_bridge = False
+        # The Hub's bridge status as last seen: the stored instance and the device counts
+        self._bridge_seen: tuple[str | None, int, int] | None = None
         self._last_entries: dict[str, dict[str, Any]] = {}
         self.last_answer: dict[str, Any] | None = None
         self.rejected: tuple[Mapping[str, Any], ...] = ()
@@ -236,6 +238,7 @@ class StateReporter:
     @callback
     def _refresh(self) -> None:
         """Follow the entities of the current sources; stop when there is nothing to do."""
+        self._bridge_changed()
         sources = self.sources() if self.capable else {}
         entity_ids = frozenset(source.entity_id for source in sources.values())
         if entity_ids != self._entity_ids:
@@ -251,6 +254,24 @@ class StateReporter:
         if not self._wanted():
             self._cancel_timer()
             self.bridge.async_need_bridge(needed=False)
+
+    @callback
+    def _bridge_changed(self) -> None:
+        """Check again when the Hub's bridge status changes (12.6).
+
+        A forget frees the place another instance held, or that exported devices this
+        entry does not know kept: reports may go now, not only after the next change.
+        """
+        data = self.coordinator.data
+        status = data.ha_bridge if data is not None else None
+        seen = (status.instance, status.devices, status.not_exported) if status else None
+        if seen == self._bridge_seen:
+            return
+        if (seen and seen[0]) != (self._bridge_seen and self._bridge_seen[0]):
+            # Another stored instance: the bridge may be asked again
+            self._asked_bridge = False
+        self._bridge_seen = seen
+        self._schedule(0)
 
     @callback
     def _state_changed(self, event: Event[EventStateChangedData]) -> None:
@@ -438,6 +459,9 @@ class StateReporter:
             self._schedule(float(retry) if isinstance(retry, int | float) else MIN_INTERVAL)
             return
         self._refused(f"{code}: {reply.get('error') or 'refused'}")
+        if code == 500:
+            # Nothing applied (out of memory on the Hub): the reporter sends it again
+            self._schedule(RETRY)
 
     @callback
     def _refused(self, error: str) -> None:

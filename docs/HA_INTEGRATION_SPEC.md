@@ -738,4 +738,6 @@ The integration reports the state of Home Assistant entities to the Hub, as Harm
   goes on the entry's WebSocket up to 4095 bytes, and over `POST /api/device-state` above that.
 - **Answers.** `rejected` entries are logged and shown in diagnostics. `409` with `last_seq` continues above it;
   `409` with `last_session` starts a session above it; `429` waits `retry_after`. `400`, `403` and any other refusal
-  raise the repair `state_reports_refused` until a report passes.
+  raise the repair `state_reports_refused` until a report passes; a `500` (nothing applied) is also sent again 5 s
+  later. A change of the Hub's bridge status (12.6: the stored instance or its device counts, as after a forget)
+  checks again at once.

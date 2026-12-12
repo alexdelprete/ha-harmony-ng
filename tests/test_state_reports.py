@@ -416,6 +416,42 @@ async def test_another_instance_is_the_bridge(
     await hass.config_entries.async_unload(entry.entry_id)
 
 
+async def test_reported_after_a_forget(
+    hass: HomeAssistant, bridge_hub: FakeBridgeHub, tv: er.RegistryEntry
+) -> None:
+    """Refused while another instance is the bridge; its forget lets reports go at once."""
+    plain_ha_device(bridge_hub, TV)
+    bridge_hub.instance, bridge_hub.instance_name = OTHER, "Cottage"
+    bridge_hub._refresh_snapshot()
+    entry = await set_up(hass, bridge_hub, mapping={TV: tv})
+    await until(lambda: issue(hass))
+    await bridge_hub.forget()
+    await until(lambda: accepted(bridge_hub))
+    await answered(entry, bridge_hub, 1)
+    assert issue(hass) is None
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_sent_again_after_a_500(
+    hass: HomeAssistant, bridge_hub: FakeBridgeHub, tv: er.RegistryEntry, clock: list[float]
+) -> None:
+    """500, nothing applied: a repair, and the report again 5 s later (device_state.c)."""
+    plain_ha_device(bridge_hub, TV)
+    bridge_hub.report_fails = True
+    entry = await set_up(hass, bridge_hub, mapping={TV: tv})
+    await answered(entry, bridge_hub, 1)
+    found = issue(hass)
+    assert found is not None
+    assert found.translation_placeholders["error"] == "500: out of memory"
+    bridge_hub.report_fails = False
+    clock[0] += 5.1
+    later(hass, 5.1)
+    await until(lambda: accepted(bridge_hub))
+    await answered(entry, bridge_hub, 2)
+    assert issue(hass) is None
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
 async def test_answers_out_of_order_and_too_many(
     hass: HomeAssistant, bridge_hub: FakeBridgeHub, tv: er.RegistryEntry, clock: list[float]
 ) -> None:
