@@ -722,12 +722,12 @@ The integration reports the state of Home Assistant entities to the Hub, as Harm
   covers give `level`. Text loses control characters (U+0000 to U+001F, U+007F to U+009F) and is cut to 63 or 32
   bytes on a character boundary. A value out of range or of the wrong type is left out rather than sent, since the
   Hub would reject the whole entry. An exported device's `input` is sent only when it is one of its select's options.
-- **Timing.** One report holds every device. Changes are gathered for 2 s, a report goes at least every 30 s and at
-  most once a second, and at once after a connect, which covers a Hub restart. A change that leaves a device's entry
-  as last reported (a media player's position) sends nothing. A report without an answer while the socket stays up
-  is sent again 5 s later. `session` is the start time in
-  milliseconds, `seq` grows with each report. With no device to report, nothing runs and nothing is sent: the Hub's
-  90 s rule makes the devices it had unknown (13.4 rules 3 and 4).
+- **Timing.** One report holds every device. Changes are gathered for 2 s, a report goes at least every 30 s and at most
+  once a second (counted from accepted reports, as the Hub counts: after a `409` it goes at once), and at once after a
+  connect, which covers a Hub restart. A change that leaves a device's entry as last reported (a media player's
+  position) sends nothing. A report without an answer while the socket stays up is sent again 5 s later. `session` is
+  the start time in milliseconds, `seq` grows with each report. With no device to report, nothing runs and nothing is
+  sent: the Hub's 90 s rule makes the devices it had unknown (13.4 rules 3 and 4).
 - **Connection.** While the Hub stores this instance, reports go on the bridge's connection only: when this
   connection is not the bridge yet, the bridge sends its catalog first, an empty one if nothing is exported, and the
   report follows its ack; the bridge is asked once per connection. The bridge stops claiming the place as soon as

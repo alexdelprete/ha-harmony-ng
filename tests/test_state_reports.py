@@ -462,7 +462,7 @@ async def test_sent_again_after_a_500(
 async def test_answers_out_of_order_and_too_many(
     hass: HomeAssistant, bridge_hub: FakeBridgeHub, tv: er.RegistryEntry, clock: list[float]
 ) -> None:
-    """409 seq not newer, 409 session older, 429: each sent again, at most once a second."""
+    """409 seq not newer and 409 session older: sent again at once; 429: after retry_after."""
     plain_ha_device(bridge_hub, TV)
 
     async def next_second() -> None:
@@ -473,11 +473,9 @@ async def test_answers_out_of_order_and_too_many(
     with patch("custom_components.harmony_ng.report.time.time", return_value=1000.0):
         bridge_hub.report_session, bridge_hub.report_seq = 1_000_000, 41
         entry = await set_up(hass, bridge_hub, mapping={TV: tv})
-        await answered(entry, bridge_hub, 1)
+        await until(lambda: accepted(bridge_hub))
     refused = bridge_hub.report_answers[0]
     assert (refused["code"], refused["last_seq"]) == (409, 41)
-    await next_second()
-    await until(lambda: accepted(bridge_hub))
     await answered(entry, bridge_hub, 2)
     assert accepted(bridge_hub)[0]["seq"] == 42
     # The Hub has a newer session (the reporter's clock went back)
@@ -485,10 +483,8 @@ async def test_answers_out_of_order_and_too_many(
     bridge_hub.last_report_at = None
     clock[0] += 1.1
     reporter(entry).async_connected()
-    await until(lambda: bridge_hub.report_answers[-1].get("error") == "session older")
-    await until(lambda: reporter(entry).session == 2_000_001 and not reporter(entry)._sending)
-    await next_second()
     await until(lambda: len(accepted(bridge_hub)) == 2)
+    assert bridge_hub.report_answers[-2]["error"] == "session older"
     await until(lambda: reporter(entry).last_answer["ok"] is True and not reporter(entry)._sending)
     report = accepted(bridge_hub)[1]
     assert (report["session"], report["seq"]) == (2_000_001, 1)
@@ -502,6 +498,21 @@ async def test_answers_out_of_order_and_too_many(
     await next_second()
     await until(lambda: len(accepted(bridge_hub)) == 3)
     assert issue(hass) is None
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_a_409_does_not_use_the_second(
+    hass: HomeAssistant, bridge_hub: FakeBridgeHub, tv: er.RegistryEntry, clock: list[float]
+) -> None:
+    """Only accepted reports count for the Hub's 1 s: after a 409 the report goes at once."""
+    plain_ha_device(bridge_hub, TV)
+    bridge_hub.clock = lambda: clock[0]
+    with patch("custom_components.harmony_ng.report.time.time", return_value=1000.0):
+        bridge_hub.report_session, bridge_hub.report_seq = 1_000_000, 41
+        entry = await set_up(hass, bridge_hub, mapping={TV: tv})
+        await until(lambda: accepted(bridge_hub))
+    assert [a.get("code") for a in bridge_hub.report_answers] == [409, None]
+    assert accepted(bridge_hub)[0]["seq"] == 42
     await hass.config_entries.async_unload(entry.entry_id)
 
 

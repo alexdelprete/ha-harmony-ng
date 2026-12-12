@@ -400,13 +400,14 @@ class StateReporter:
         except HarmonyNgError as err:
             _LOGGER.debug("Device state report not answered: %s", err)
             if transport.connected:
-                # No answer while the socket stays up: the Hub's 90 s rule must not run out
+                # No answer while the socket stays up: the Hub's 90 s rule must not run out.
+                # It may have taken the report, so the second counts from now
+                self._last_sent = self._clock()
                 self._schedule(RETRY)
             # Otherwise the next connect reports again
             return
         finally:
             self._sending = False
-            self._last_sent = self._clock()
             if self._again:
                 self._again = False
                 self._schedule(0)
@@ -428,6 +429,9 @@ class StateReporter:
             )
         }
         if reply.get("ok") is True:
+            # The Hub counts its second from accepted reports only: after a 409 the next
+            # report goes at once (device_state.c)
+            self._last_sent = self._clock()
             self._last_entries = {entry["device"]: entry for entry in states}
             rejected = tuple(
                 item for item in reply.get("rejected") or () if isinstance(item, Mapping)
