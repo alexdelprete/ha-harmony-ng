@@ -705,3 +705,32 @@ run as service calls. State reports (12.5, step 3) and the remote's part (step 2
 - **Tests.** `tests/bridge_hub.py` is a fake Hub with the Hub side of section 12 (capability, admin auth, the one
   instance rule, every catalog rule and refusal, `ha_command` out, the result in, the status); `test_bridge_hub.py`
   pins it to the section's example frames. `test_bridge.py` runs the real transport against it.
+
+### 7.3 Power switch and input select per configured device (roadmap 4.7)
+
+Each configured device the Hub's activity engine can power on and off has a Power switch, and each
+device with input commands an Input select. Both are disabled by default, are created and removed
+with the inventory, and are fed by the device state the Hub publishes (Harmony-NG `docs/API.md`
+13.5: the snapshot's `device_state` and the `device_state` event), never by polling.
+
+- **State.** The switch is on or off when the Hub's entry for the device says `on` or `off` and the
+  device is `available`; otherwise its state is assumed (`assumed_state`, no state). The select's
+  current option is the reported `input` when it is, without case, the name of one of its input
+  commands, else none: the Hub keeps no list of a device's inputs yet (13.4, `input`), and a
+  Home Assistant source name such as "HDMI 2" is not a command name.
+- **Power.** `power.py` replays `orch_build_steps` of the firmware's `orchestrator_queue.c`: the
+  device's `powerOnSequence` (`powerOffSequence`) when it has steps, else `PowerOn` (`PowerOff`),
+  else `PowerToggle` or `Power`; a device with `isPowerAlwaysOn`, or without a way to power both on
+  and off, gets no switch. A step waits its `delay` after it (250 ms for a command, 50 ms for a
+  `Delay`, none after the last step), a command with a `hold` is a press, a wait and a release, and
+  a `BTCommand` step is a Bluetooth key tap. A power toggle with a known state is sent only when the
+  device is not already there (design section 5.3).
+- **Differences from the Hub.** There is no API route that powers one device, so the integration
+  sends the steps itself, and: it does not close the device's Bluetooth link after powering it off,
+  as the activity engine does; a step's `transport` and `plugin` are not passed (the API sends a
+  command by device and name, and the Hub picks the command's transport); the `interDeviceDelay`
+  and the warm-up (`powerOnDelay`) are not waited, as nothing follows the power step; and a toggle
+  is skipped when the state is known, which the activity engine does only with roadmap 3.6.
+- **Inputs.** The select's options are the device's commands named `Input<Name>` (design
+  section 6); a bare `Input` command (a key that cycles inputs) is not one. Choosing an option sends
+  that command.

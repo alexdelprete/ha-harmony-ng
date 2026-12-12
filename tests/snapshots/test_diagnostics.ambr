@@ -87,6 +87,8 @@
         'settings': 1762380000,
       }),
       'connected': True,
+      'device_state': dict({
+      }),
       'ha_bridge': None,
       'hub': dict({
         'api_version': 2,

@@ -515,8 +515,9 @@ async def test_one_device_in_order_answered_within_1_5_s(
 
     hass.services.async_register("light", "turn_on", slow)
     hass.services.async_register("light", "turn_off", quick)
-    hass.services.async_register("switch", "turn_on", quick)
     entry = await set_up(hass, bridge_hub, lamp, desk)
+    # After setup: the integration loads the switch component, which registers its own
+    hass.services.async_register("switch", "turn_on", quick)
     await acked(entry)
     # The fake waits longer than the Hub's 2 s: time is moved by hand below
     first = asyncio.create_task(bridge_hub.command(lamp.id, "on", wait=30))
