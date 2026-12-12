@@ -70,12 +70,13 @@ def monotonic() -> float:
 def report_text(value: Any, limit: int) -> str | None:
     """Return `value` as report text, None when nothing is left.
 
-    No control characters, at most `limit` bytes, cut on a character boundary (13.4).
+    No control characters, at most `limit` bytes, cut on a character boundary (13.4). A
+    lone surrogate (text an integration decoded badly) is no UTF-8: it goes too.
     """
     if not isinstance(value, str):
         return None
     text = _CONTROL.sub("", value).strip()
-    text = text.encode()[:limit].decode("utf-8", "ignore").strip()
+    text = text.encode("utf-8", "ignore")[:limit].decode("utf-8", "ignore").strip()
     return text or None
 
 

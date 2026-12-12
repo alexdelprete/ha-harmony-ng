@@ -344,7 +344,8 @@ class Catalog:
 def clean_text(text: str, limit: int = MAX_TEXT) -> str:
     """Return `text` without `<`, `>` and control characters, cut to `limit` bytes (12.2)."""
     text = " ".join(_FORBIDDEN.sub(" ", text).split())
-    return text.encode()[:limit].decode(errors="ignore").rstrip()
+    # errors="ignore" also drops a lone surrogate, which is no UTF-8
+    return text.encode(errors="ignore")[:limit].decode(errors="ignore").rstrip()
 
 
 def reliable(state: State | None) -> bool:
@@ -446,17 +447,29 @@ def _commands(
 
 
 def _options(sources: Iterable[str]) -> tuple[str, ...]:
-    """Return the sources the Hub can take as options: 1 to 31 bytes, clean, distinct, 16."""
+    """Return the sources the Hub can take as options: 1 to 31 bytes, clean, distinct, 16.
+
+    Each goes back unchanged to `select_source`, so one that is no UTF-8 (a lone
+    surrogate) is left out rather than cleaned.
+    """
     options: list[str] = []
     for source in sources:
         if (
             source
-            and len(source.encode()) <= MAX_OPTION
+            and _utf8_size(source) <= MAX_OPTION
             and not _FORBIDDEN.search(source)
             and source not in options
         ):
             options.append(source)
     return tuple(options[:MAX_OPTIONS])
+
+
+def _utf8_size(text: str) -> int:
+    """Return the bytes of `text` in UTF-8; past any limit when it is no UTF-8."""
+    try:
+        return len(text.encode())
+    except UnicodeEncodeError:
+        return MAX_FRAME + 1
 
 
 def build_catalog(

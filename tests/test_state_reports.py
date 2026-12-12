@@ -99,6 +99,13 @@ def test_text_fields() -> None:
     assert report_text("€€€€€€€€€€€", 32) == "€" * 10
     assert report_text("  \x01 ", 32) is None
     assert report_text(3, 32) is None
+    # A lone surrogate (text an integration decoded badly) is no UTF-8
+    assert report_text("ab\udcff", 32) == "ab"
+    assert state_entry("3", State("media_player.tv", "on", {"media_title": "\udcff"})) == {
+        "device": "3",
+        "available": True,
+        "power": "on",
+    }
     state = State("media_player.tv", "on", {"media_title": "x" * 40, "source": ""})
     entry = state_entry("3", state)
     assert entry["app"] == "x" * 32
