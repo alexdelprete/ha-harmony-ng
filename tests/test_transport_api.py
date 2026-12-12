@@ -139,15 +139,17 @@ async def test_rest_fallback_when_socket_is_down(client: MagicMock, listener: Ma
     await transport.cancel_activity()
     await transport.set_sleep_timer(30)
     await transport.send_command("d", "c", CommandAction.TAP, 2)
-    await transport.bt_key("K", KeyAction.DOWN, "AA")
     client.start_activity.assert_awaited_once_with("1")
     client.power_off.assert_awaited_once()
     client.cancel_activity.assert_awaited_once()
     client.set_sleep_timer.assert_awaited_once_with(30)
     client.send_command.assert_awaited_once_with("d", "c", repeats=2)
-    client.bt_key.assert_awaited_once_with("K", action=KeyAction.DOWN, target="AA")
     with pytest.raises(HarmonyNgConnectionError):
         await transport.send_command("d", "c", CommandAction.PRESS, 1)
+    # No REST route sends a Bluetooth key (API.md 11.5)
+    with pytest.raises(HarmonyNgConnectionError):
+        await transport.bt_key("K", KeyAction.DOWN, "AA")
+    client.bt_key.assert_not_awaited()
     transport.set_token(None)
     client.set_token.assert_called_once_with(None)
 

@@ -206,11 +206,14 @@ class ApiTransport:
         await self._client.ir_raw(frequency, timings, port=port, repeats=repeats)
 
     async def bt_key(self, key: str, action: KeyAction, target: str | None) -> None:
-        """Send a Bluetooth HID key."""
-        if self._listener is not None and self._listener.connected:
-            await self._listener.bt_key(key, action=action, target=target)
-            return
-        await self._client.bt_key(key, action=action, target=target)
+        """Send a Bluetooth HID key on the socket.
+
+        There is no REST route for it: `/api/bt-key` in the role list only lets a `user`
+        send the socket action (API.md 11.5).
+        """
+        if self._listener is None or not self._listener.connected:
+            raise HarmonyNgConnectionError("Bluetooth keys need the WebSocket")
+        await self._listener.bt_key(key, action=action, target=target)
 
     async def rf_wake(self, slot: int) -> None:
         """Wake the remote in a slot."""
