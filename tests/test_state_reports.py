@@ -530,11 +530,20 @@ async def test_too_large_for_a_frame(
 async def test_the_bridge_connection_takes_a_large_report(
     hass: HomeAssistant, bridge_hub: FakeBridgeHub
 ) -> None:
-    """On the bridge's connection a report may be up to 65535 bytes: 96 devices fit (13.4)."""
+    """On the bridge's connection a report may be up to 65535 bytes: 96 devices fit (13.4).
+
+    The catalog's ack may come before its ha_bridge event: the event is queued first, but
+    an ack ready between the main loop's two sends goes out first (ha_bridge.c,
+    hub_daemon.c). The ack alone makes the connection the bridge.
+    """
     lamp = add(hass, "light.lamp", name="Lamp")
+    bridge_hub.status_gate = asyncio.Event()
     with patch("custom_components.harmony_ng.report.MAX_FRAME", 50):
         entry = await set_up(hass, bridge_hub, exported=(lamp,))
-        await until(lambda: accepted(bridge_hub))
+        await until(lambda: bridge_hub.reports)
+    assert entry.runtime_data.coordinator.data.ha_bridge.instance is None
+    bridge_hub.status_gate.set()
+    await until(lambda: accepted(bridge_hub))
     assert bridge_hub.reports[0]["via"] == "ws"
     await hass.config_entries.async_unload(entry.entry_id)
 

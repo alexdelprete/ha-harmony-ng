@@ -378,8 +378,9 @@ class StateReporter:
         self.seq += 1
         report = {"reporter": REPORTER, "session": self.session, "seq": self.seq, "states": states}
         # 65535 bytes only on the bridge's connection, which has an admin token while
-        # authentication is on (12.1); anywhere else 4095, and REST above that (13.4)
-        admin_frames = stored is not None and self.bridge.is_bridge
+        # authentication is on (12.1); anywhere else 4095, and REST above that (13.4).
+        # The bridge's own ack says so: the status event may come after it
+        admin_frames = self.bridge.is_bridge
         self._sending = True
         try:
             try:
