@@ -43,6 +43,11 @@ KEY = re.compile(r"[A-Za-z0-9._:\-]{1,64}")
 GROUP = re.compile(r"[A-Za-z0-9._:\-]{1,32}")
 INSTANCE = re.compile(r"[0-9a-f]{32}")
 FORBIDDEN = re.compile(r"[<>\x00-\x1f\x7f]")
+# 13.4, device_state.c: DS_MAX entries, the 90 s rule, ds_text_ok
+MAX_STATE_DEVICES = 96
+REPORT_STALE = 90.0
+REPORT_TEXT = re.compile(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]")
+PLAYING = ("playing", "paused", "idle")
 
 
 class CatalogError(Exception):
@@ -53,6 +58,49 @@ class CatalogError(Exception):
         self.code = code
         self.error = error
         self.fields = fields
+
+
+def _u53(value: Any) -> bool:
+    """Return whether `value` is an integer from 0 to 2^53 - 1 (json_u53)."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return False
+    return 0 <= value <= 2**53 - 1 and value == int(value)
+
+
+def _unit(value: Any) -> bool:
+    """Return whether `value` is null, left out or a number from 0 to 1 (json_unit)."""
+    return value is None or (
+        not isinstance(value, bool) and isinstance(value, int | float) and 0 <= value <= 1
+    )
+
+
+def _entry_error(item: Mapping[str, Any]) -> str | None:
+    """Return why one entry's values are refused (parse_entry_values), None when they are not."""
+    if not isinstance(item.get("available"), bool):
+        return "available must be true or false"
+    if item.get("power") not in ("on", "off", "unknown"):
+        return "power must be on, off or unknown"
+    value = item.get("input")
+    if value is not None:
+        if not isinstance(value, str) or not 1 <= len(value.encode(errors="replace")) <= 63:
+            return "input must be a name of 1 to 63 bytes, or null"
+        if REPORT_TEXT.search(value):
+            return "input must be UTF-8 text without control characters"
+    if not _unit(item.get("volume")):
+        return "volume must be from 0 to 1, or null"
+    if not _unit(item.get("level")):
+        return "level must be from 0 to 1, or null"
+    if item.get("muted") is not None and not isinstance(item["muted"], bool):
+        return "muted must be true, false or null"
+    if item.get("playing") is not None and item["playing"] not in PLAYING:
+        return "playing must be playing, paused, idle or null"
+    value = item.get("app")
+    if value is not None:
+        if not isinstance(value, str) or len(value.encode(errors="replace")) > 32:
+            return "app must be a string of at most 32 bytes, or null"
+        if REPORT_TEXT.search(value):
+            return "app must be UTF-8 text without control characters"
+    return None
 
 
 def _text(value: Any, what: str, *, limit: int = 63, nullable: bool = False) -> None:
@@ -78,6 +126,12 @@ class FakeBridgeHub(FakeHub):
         self.report_seq: int | None = None
         self.last_report_at: float | None = None
         self.device_states: dict[str, dict[str, Any]] = {}
+        # A report answered 500 (out of memory), nothing applied
+        self.report_fails = False
+        # The exported devices the Hub keeps with exported: false (12.6 notExported)
+        self.not_exported = 0
+        # While set and not open, the ha_bridge event waits: the ack of a catalog goes first
+        self.status_gate: asyncio.Event | None = None
         self.pending_events: list[dict[str, Any]] = []
         self.auth_enabled = True
         self.tokens: dict[str, str] = {ADMIN_TOKEN: "admin", USER_TOKEN: "user"}
@@ -103,6 +157,7 @@ class FakeBridgeHub(FakeHub):
         self._waiting: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._seq = 500
         self.status_events: list[dict[str, Any]] = []
+        self._background: set[asyncio.Future[None]] = set()
         self._refresh_snapshot()
 
     # Status
@@ -114,8 +169,8 @@ class FakeBridgeHub(FakeHub):
             "instance": self.instance,
             "name": self.instance_name,
             "since": self.since,
-            "devices": len(self.ha_devices),
-            "notExported": 0,
+            "devices": len(self.ha_devices) + self.not_exported,
+            "notExported": self.not_exported,
         }
 
     def _refresh_snapshot(self) -> None:
@@ -141,6 +196,20 @@ class FakeBridgeHub(FakeHub):
         self._refresh_snapshot()
         if not self.capability:
             return
+        if self.status_gate is not None and not self.status_gate.is_set():
+            # The main loop may send an ack before the event queued before it (hub_daemon.c)
+            gate = self.status_gate
+            task = asyncio.ensure_future(self._status_after(gate))
+            self._background.add(task)
+            task.add_done_callback(self._background.discard)
+            return
+        await self._push_status()
+
+    async def _status_after(self, gate: asyncio.Event) -> None:
+        await gate.wait()
+        await self._push_status()
+
+    async def _push_status(self) -> None:
         self._seq += 1
         event = {"type": "ha_bridge", "seq": self._seq, "ts": 0, **self.bridge_status()}
         self.status_events.append(event)
@@ -171,7 +240,10 @@ class FakeBridgeHub(FakeHub):
         if request.path == "/api/device-state" and request.method == "POST":
             token = request.headers.get("Authorization", "").removeprefix("Bearer ")
             role = self.tokens.get(token) if self.auth_enabled else "admin"
-            report = await request.json()
+            try:
+                report = await request.json()
+            except ValueError:
+                report = None
             answer = await self._report(report, ws=None, role=role)
             status = int(answer.get("code", 200))
             return web.json_response(answer, status=status)
@@ -303,35 +375,60 @@ class FakeBridgeHub(FakeHub):
     def _check_report(
         self, report: Any, *, ws: web.WebSocketResponse | None, role: str | None
     ) -> dict[str, Any]:
+        """The order of device_state.c: role, 400s, 403, the 90 s rule, 429, 409s, entries."""
+
         def refuse(code: int, error: str, **fields: Any) -> dict[str, Any]:
             return {"ok": False, "code": code, "error": error, **fields}
 
         # 11.4, 11.5: the role is checked before the report is read (hub_cmd.c, http_auth.c)
         if role != "admin":
             return refuse(403, "Forbidden: Admin access required")
+        # ds_parse_report
         if not isinstance(report, dict):
-            return refuse(400, "not a JSON object")
+            return refuse(400, "the report is not valid JSON (an object)")
+        reporter = report.get("reporter")
+        if not isinstance(reporter, str):
+            return refuse(400, "reporter required")
+        if reporter != "ha":
+            return refuse(400, "plugins report through the plugin protocol")
         session, seq, states = report.get("session"), report.get("seq"), report.get("states")
         for name, value in (("session", session), ("seq", seq)):
-            if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value < 2**53:
-                return refuse(400, f"{name}: an integer from 0 to 2^53 - 1")
-        if "reporter" not in report:
-            return refuse(400, "reporter: missing")
-        if report["reporter"] != "ha":
-            return refuse(400, "plugins report through the plugin protocol")
-        if not isinstance(states, list) or len(states) > 96:
-            return refuse(400, "states: at most 96 entries")
-        names = []
-        for item in states:
-            if not isinstance(item, dict) or not isinstance(item.get("device"), str):
-                return refuse(400, "states: every entry needs a device")
-            names.append(item["device"])
-        if len(set(names)) != len(names):
-            return refuse(400, "states: a device named twice")
+            if not _u53(value):
+                return refuse(400, f"{name} must be an integer from 0 to 2^53 - 1")
+        if not isinstance(states, list):
+            return refuse(400, "states must be an array")
+        if len(states) > MAX_STATE_DEVICES:
+            return refuse(
+                400, f"states has more entries than the Hub's device limit ({MAX_STATE_DEVICES})"
+            )
+        entries: list[tuple[str, str | None]] = []
+        for index, item in enumerate(states):
+            device = item.get("device") if isinstance(item, dict) else None
+            if not isinstance(device, str) or not 1 <= len(device.encode()) <= 63:
+                return refuse(400, f"states[{index}] needs a device id (a string of 1 to 63 bytes)")
+            if any(device == seen for seen, _ in entries):
+                return refuse(400, f"device {device} is named twice")
+            entries.append((device, _entry_error(item)))
+        # ha_bridge_report_sender_ok
         if self.instance is not None and (ws is None or ws is not self.bridge):
             return refuse(403, "reporter ha is the Home Assistant bridge")
+        if self.report_fails:
+            # ds_report_locked: nothing applied, the reporter sends it again
+            return refuse(500, "out of memory")
+        entries = [
+            (
+                device,
+                "device does not exist" if error is None and not self._exists(device) else error,
+            )
+            for device, error in entries
+        ]
         now = self.clock()
+        # Rule 3: 90 s without an accepted report forget the session; its devices are unknown
+        if self.last_report_at is not None and now - self.last_report_at >= REPORT_STALE:
+            self.report_session = self.report_seq = None
+            self._set_states({})
         if self.last_report_at is not None and now - self.last_report_at < 1:
+            # Only accepted reports count: a reporter told 409 goes on at once
             return refuse(429, "too many reports", retry_after=1)
         assert isinstance(session, int) and isinstance(seq, int)
         if self.report_session is not None:
@@ -339,37 +436,19 @@ class FakeBridgeHub(FakeHub):
                 return refuse(409, "session older", last_session=self.report_session)
             if session == self.report_session and seq <= (self.report_seq or 0):
                 return refuse(409, "seq not newer", last_seq=self.report_seq)
-        accepted, rejected = 0, []
+        rejected = []
         applied: dict[str, dict[str, Any]] = {}
-        for item in states:
-            device = item["device"]
-            source = self._state_source(device)
-            error = None
-            if source is None:
-                error = "device does not exist"
-            elif source != "ha":
+        for item, (device, error) in zip(states, entries, strict=True):
+            if error is None and (source := self._state_source(device)) != "ha":
                 error = f"state source is {source}"
-            elif not isinstance(item.get("available"), bool):
-                error = "available: required"
-            elif item.get("power") not in ("on", "off", "unknown"):
-                error = "power: on, off or unknown"
-            else:
-                for field, limit in (("input", 63), ("app", 32)):
-                    value = item.get(field)
-                    if value is not None and (
-                        not isinstance(value, str)
-                        or not 1 <= len(value.encode()) <= limit
-                        or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in value)
-                    ):
-                        error = f"{field}: 1 to {limit} bytes of text"
             if error is not None:
                 rejected.append({"device": device, "error": error})
                 continue
-            accepted += 1
             entry = {
                 "device": device,
                 "source": "ha",
                 "available": item["available"],
+                # ds_set: never invent state, an unavailable device is unknown
                 "power": item["power"] if item["available"] else "unknown",
             }
             for field in ("input", "volume", "muted", "playing", "app", "level"):
@@ -377,19 +456,39 @@ class FakeBridgeHub(FakeHub):
             applied[device] = entry
         self.report_session, self.report_seq = session, seq
         self.last_report_at = now
-        changed = [
-            entry for device, entry in applied.items() if self.device_states.get(device) != entry
-        ]
-        # Rule 1: a device reported before and left out now is unknown
-        for device in [d for d in self.device_states if d not in applied]:
-            del self.device_states[device]
-        self.device_states.update(applied)
+        # Rule 1: a device left out, or whose entry was rejected, is unknown
+        self._set_states(applied)
+        return {"ok": True, "accepted": len(applied), "rejected": rejected}
+
+    def _exists(self, device_id: str) -> bool:
+        return any(d["id"] == device_id for d in self.plain_devices) or any(
+            stored["id"] == device_id for stored in self.ha_devices.values()
+        )
+
+    def _ha_sourced(self) -> list[str]:
+        """Return the devices whose state source is ha."""
+        ids = [d["id"] for d in self.plain_devices] + [s["id"] for s in self.ha_devices.values()]
+        return [device for device in ids if self._state_source(device) == "ha"]
+
+    def _set_states(self, applied: Mapping[str, dict[str, Any]]) -> None:
+        """Take `applied`; every other ha device is unknown. One event for what changed."""
+        changed = []
+        for device in self._ha_sourced():
+            entry = applied.get(device) or {
+                "device": device,
+                "source": "ha",
+                "available": False,
+                "power": "unknown",
+                **dict.fromkeys(("input", "volume", "muted", "playing", "app", "level")),
+            }
+            if self.device_states.get(device) != entry:
+                changed.append(entry)
+            self.device_states[device] = entry
         if changed:
             self._seq += 1
             self.pending_events.append(
                 {"type": "device_state", "seq": self._seq, "ts": 0, "devices": changed}
             )
-        return {"ok": True, "accepted": accepted, "rejected": rejected}
 
     # 12.2 Catalog
 
