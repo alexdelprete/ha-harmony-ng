@@ -109,9 +109,13 @@ def state_entry(
     attributes = state.attributes
     fields: dict[str, Any] = {}
     if state.domain == "media_player":
-        source = report_text(attributes.get("source"), MAX_INPUT)
-        if inputs is not None and source not in inputs:
-            source = None
+        raw = attributes.get("source")
+        if inputs is None:
+            source = report_text(raw, MAX_INPUT)
+        else:
+            # An exported device's input is one of its select's options as the catalog sent
+            # them, unchanged (12.2); one the Hub would refuse as text (a C1 control) is left out
+            source = raw if raw in inputs and not _CONTROL.search(raw) else None
         fields["input"] = source
         fields["volume"] = _fraction(attributes.get("volume_level"), 1)
         muted = attributes.get("is_volume_muted")
@@ -128,6 +132,12 @@ def state_entry(
         fields["level"] = _fraction(attributes.get("current_position"), 100)
     entry.update((key, field) for key, field in fields.items() if field is not None)
     return entry
+
+
+@callback
+def _is_rename(data: er.EventEntityRegistryUpdatedData) -> bool:
+    """Return whether the registry event is an entity id that changed."""
+    return data["action"] == "update" and "old_entity_id" in data
 
 
 @dataclass(frozen=True, slots=True)
@@ -187,6 +197,12 @@ class StateReporter:
         """Follow the sources from now on."""
         self.entry.async_on_unload(self.coordinator.async_add_listener(self._refresh))
         self.entry.async_on_unload(self.bridge.async_add_accepted_listener(self._accepted))
+        # A renamed entity: its new entity id is followed at once, not at the next heartbeat
+        self.entry.async_on_unload(
+            self.hass.bus.async_listen(
+                er.EVENT_ENTITY_REGISTRY_UPDATED, self._renamed, event_filter=_is_rename
+            )
+        )
         self.entry.async_on_unload(self._stop)
         self._refresh()
 
@@ -288,6 +304,10 @@ class StateReporter:
             if self._last_entries.get(hub_id) != entry:
                 self._schedule(COALESCE)
                 return
+
+    @callback
+    def _renamed(self, _event: Event[er.EventEntityRegistryUpdatedData]) -> None:
+        self._refresh()
 
     @callback
     def _accepted(self) -> None:

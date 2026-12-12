@@ -133,6 +133,11 @@ def test_exported_input_must_be_an_option() -> None:
     assert state_entry("3", state, inputs=("HDMI 1", "HDMI 3"))["input"] == "HDMI 3"
     assert "input" not in state_entry("3", state, inputs=("HDMI 1",))
     assert "input" not in state_entry("3", state, inputs=())
+    # As the catalog sent the option, spaces kept; not one the Hub refuses as text
+    spaced = State("media_player.tv", "on", {"source": " HDMI 1 "})
+    assert state_entry("3", spaced, inputs=(" HDMI 1 ",))["input"] == " HDMI 1 "
+    c1 = State("media_player.tv", "on", {"source": "HDMI\x85"})
+    assert "input" not in state_entry("3", c1, inputs=("HDMI\x85",))
 
 
 def test_levels() -> None:
@@ -941,4 +946,28 @@ async def test_the_heartbeat_counts_from_the_send(
         release.set()
         await until(lambda: reporter(entry).last_answer is not None)
     assert reporter(entry)._due == sent + 30
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_a_renamed_entity_is_followed(
+    hass: HomeAssistant, bridge_hub: FakeBridgeHub, tv: er.RegistryEntry, clock: list[float]
+) -> None:
+    """A new entity id, mapped or exported, is followed at once, not at the next heartbeat."""
+    plain_ha_device(bridge_hub, TV)
+    lamp = add(hass, "light.lamp", name="Lamp")
+    hass.states.async_set("light.lamp", "on")
+    entry = await set_up(hass, bridge_hub, mapping={TV: tv}, exported=(lamp,))
+    await until(lambda: accepted(bridge_hub))
+    registry = er.async_get(hass)
+    registry.async_update_entity("media_player.tv", new_entity_id="media_player.living_tv")
+    await hass.async_block_till_done()
+    assert "media_player.living_tv" in reporter(entry)._entity_ids
+    registry.async_update_entity("light.lamp", new_entity_id="light.desk")
+    await hass.async_block_till_done()
+    # The bridge rebuilds its catalog after the registry settles (bridge.CHANGE_DELAY)
+    clock[0] += 1.1
+    later(hass, 1.1)
+    await hass.async_block_till_done()
+    assert "light.desk" in reporter(entry)._entity_ids
+    assert len(bridge_hub.catalogs) == 1
     await hass.config_entries.async_unload(entry.entry_id)

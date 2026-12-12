@@ -715,13 +715,15 @@ The integration reports the state of Home Assistant entities to the Hub, as Harm
   every per-entity device `"state": true`, never a grouped device. Plain Hub devices whose `stateSource` is `ha` report
   the entity chosen in the options step "Report state to Harmony-NG" (options `state_entities`: Hub device id to entity
   registry id). Each device's field is its name; the Hub keeps no name unique, so a name two devices share shows their
-  ids too. A mapped device whose `stateSource` is no longer `ha`, or whose entity is gone, is left out.
+  ids too. A mapped device whose `stateSource` is no longer `ha`, or whose entity is gone, is left out. A renamed entity
+  id is followed at once.
 - **Mapping.** `power` follows a closed list: `standby` and `off` are `off`; `idle`, `playing`, `paused` and `on` are
   `on`; anything else is `unknown`. `unavailable`, or a missing entity, is `available: false`. A media player gives
   `input` (its `source`), `volume`, `muted`, `playing` and `app` (`app_name`, else `media_title`); lights, fans and
-  covers give `level`. Text loses control characters (U+0000 to U+001F, U+007F to U+009F) and is cut to 63 or 32
-  bytes on a character boundary. A value out of range or of the wrong type is left out rather than sent, since the
-  Hub would reject the whole entry. An exported device's `input` is sent only when it is one of its select's options.
+  covers give `level`. Text loses control characters (U+0000 to U+001F, U+007F to U+009F) and is cut to 63 or 32 bytes
+  on a character boundary. A value out of range or of the wrong type is left out rather than sent, since the Hub would
+  reject the whole entry. An exported device's `input` is sent only when it is one of its select's options, unchanged as
+  the catalog sent it.
 - **Timing.** One report holds every device. Changes are gathered for 2 s, a report goes at least every 30 s (counted
   from the last report's send) and at most once a second (counted from accepted reports, as the Hub counts: after a
   `409` it goes at once), and at once after a connect, which covers a Hub restart. A change that leaves a device's entry

@@ -116,7 +116,11 @@ class HaBridge:
 
     @callback
     def async_add_accepted_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
-        """Call `listener` after every catalog the Hub accepts."""
+        """Call `listener` after every catalog the Hub accepts, and when it is rebuilt.
+
+        A catalog rebuilt to the same body (an entity id renamed) is not sent, but its
+        entities changed.
+        """
         self._accepted_listeners.append(listener)
 
         @callback
@@ -329,8 +333,11 @@ class HaBridge:
                 return
             if self._acked_here and body == self._hub_body:
                 # Unchanged (a rename of an entity id, a state that came back): the
-                # commands use the new catalog, the Hub needs nothing
-                self.catalog = catalog
+                # commands use the new catalog, the Hub needs nothing. The reporter
+                # follows a renamed entity
+                previous, self.catalog = self.catalog, catalog
+                if catalog != previous:
+                    self._notify_accepted()
                 return
             if body != self._hub_body and (wait := self._interval_left()) > 0:
                 self._schedule(wait)
@@ -446,6 +453,10 @@ class HaBridge:
         if not self._hub_holds:
             # The Hub dropped every device: nothing to do until something is exported
             self._listen()
+        self._notify_accepted()
+
+    @callback
+    def _notify_accepted(self) -> None:
         for listener in list(self._accepted_listeners):
             listener()
 
