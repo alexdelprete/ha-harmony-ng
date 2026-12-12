@@ -501,13 +501,17 @@ async def test_answers_out_of_order_and_too_many(
 async def test_not_an_admin(
     hass: HomeAssistant, bridge_hub: FakeBridgeHub, tv: er.RegistryEntry
 ) -> None:
-    """403: a repair until a report passes."""
+    """403: a repair until a report passes, or until there is nothing to report."""
     plain_ha_device(bridge_hub, TV)
     entry = await set_up(hass, bridge_hub, mapping={TV: tv}, token=USER_TOKEN)
     await until(lambda: issue(hass))
     found = issue(hass)
     assert found is not None
     assert found.translation_placeholders["error"] == "403: Forbidden: Admin access required"
+    # Nothing left to report: no report can clear it any more, so it goes now
+    reporter(entry).async_set_mapping({})
+    await hass.async_block_till_done()
+    assert issue(hass) is None
     await hass.config_entries.async_unload(entry.entry_id)
 
 

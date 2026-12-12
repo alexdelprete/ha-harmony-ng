@@ -254,6 +254,8 @@ class StateReporter:
         if not self._wanted():
             self._cancel_timer()
             self.bridge.async_need_bridge(needed=False)
+            # Nothing is sent any more, so no report can clear a refusal: it ends here
+            self._clear_refusal()
 
     @callback
     def _bridge_changed(self) -> None:
@@ -433,13 +435,7 @@ class StateReporter:
                         item.get("error"),
                     )
             self.rejected = rejected
-            with ir.async_refresh_issues(
-                self.hass,
-                DOMAIN,
-                issue_ids=[ISSUE_STATE_REPORTS_REFUSED],
-                config_entry_id=self.entry.entry_id,
-            ):
-                pass
+            self._clear_refusal()
             self._schedule(HEARTBEAT)
             return
         code = reply.get("code")
@@ -462,6 +458,16 @@ class StateReporter:
         if code == 500:
             # Nothing applied (out of memory on the Hub): the reporter sends it again
             self._schedule(RETRY)
+
+    @callback
+    def _clear_refusal(self) -> None:
+        with ir.async_refresh_issues(
+            self.hass,
+            DOMAIN,
+            issue_ids=[ISSUE_STATE_REPORTS_REFUSED],
+            config_entry_id=self.entry.entry_id,
+        ):
+            pass
 
     @callback
     def _refused(self, error: str) -> None:
