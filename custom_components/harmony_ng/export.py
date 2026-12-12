@@ -277,7 +277,8 @@ class ExportDevice:
     area: str | None
     commands: tuple[ExportCommand, ...]
     state: bool = False
-    """Always false in this release: state reports (12.5) come with step 3 of the roadmap."""
+    """True when the integration reports the device's state (12.2, 13.4): per-entity devices
+    on a Hub that takes reports; never for grouped devices."""
 
     def to_json(self) -> dict[str, Any]:
         """Return the device as the catalog sends it (12.2)."""
@@ -343,7 +344,8 @@ class Catalog:
 def clean_text(text: str, limit: int = MAX_TEXT) -> str:
     """Return `text` without `<`, `>` and control characters, cut to `limit` bytes (12.2)."""
     text = " ".join(_FORBIDDEN.sub(" ", text).split())
-    return text.encode()[:limit].decode(errors="ignore").rstrip()
+    # errors="ignore" also drops a lone surrogate, which is no UTF-8
+    return text.encode(errors="ignore")[:limit].decode(errors="ignore").rstrip()
 
 
 def reliable(state: State | None) -> bool:
@@ -445,17 +447,29 @@ def _commands(
 
 
 def _options(sources: Iterable[str]) -> tuple[str, ...]:
-    """Return the sources the Hub can take as options: 1 to 31 bytes, clean, distinct, 16."""
+    """Return the sources the Hub can take as options: 1 to 31 bytes, clean, distinct, 16.
+
+    Each goes back unchanged to `select_source`, so one that is no UTF-8 (a lone
+    surrogate) is left out rather than cleaned.
+    """
     options: list[str] = []
     for source in sources:
         if (
             source
-            and len(source.encode()) <= MAX_OPTION
+            and _utf8_size(source) <= MAX_OPTION
             and not _FORBIDDEN.search(source)
             and source not in options
         ):
             options.append(source)
     return tuple(options[:MAX_OPTIONS])
+
+
+def _utf8_size(text: str) -> int:
+    """Return the bytes of `text` in UTF-8; past any limit when it is no UTF-8."""
+    try:
+        return len(text.encode())
+    except UnicodeEncodeError:
+        return MAX_FRAME + 1
 
 
 def build_catalog(
@@ -465,6 +479,7 @@ def build_catalog(
     export: Sequence[str],
     names: Mapping[str, Mapping[str, str]],
     profiles: Mapping[str, Profile],
+    report_state: bool = False,
 ) -> Catalog:
     """Build the catalog of the exported entities.
 
@@ -477,6 +492,8 @@ def build_catalog(
             changes).
         profiles: the stored profiles by registry id, used while an entity is not
             reliable (`reliable`).
+        report_state: the Hub takes state reports (`device_state_reports`): each
+            per-entity device says it will report (`state: true`, 12.2).
     """
     registry = er.async_get(hass)
     left_out: list[LeftOut] = []
@@ -520,6 +537,7 @@ def build_catalog(
                 group=entry.domain,
                 area=area,
                 commands=tuple(commands),
+                state=report_state,
             )
         )
     areas = sorted(grouped.items(), key=lambda item: (area_name(hass, item[0]) or "").casefold())

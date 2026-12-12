@@ -31,13 +31,18 @@ async def connect(
 
 
 async def send_catalog(
-    ws: aiohttp.ClientWebSocketResponse, catalog: dict[str, Any]
+    ws: aiohttp.ClientWebSocketResponse,
+    catalog: dict[str, Any],
+    seen: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
+    """Send a catalog; return its ack, keeping the frames that came before it in `seen`."""
     await ws.send_str(json.dumps(catalog))
     while True:
         frame = await ws.receive_json()
         if frame.get("type") == "ack":
             return frame
+        if seen is not None:
+            seen.append(frame)
 
 
 def example() -> dict[str, Any]:
@@ -210,3 +215,205 @@ async def test_command_and_result(bridge_hub: FakeBridgeHub) -> None:
         assert (await ws.receive_json())["commandKey"] == "toggle"
         await ws.close()
         assert await waiting == NOT_CONNECTED
+
+
+# 13.4 Reports
+
+
+def plain_ha(hub: FakeBridgeHub, device_id: str = "70321456") -> None:
+    for device in hub.plain_devices:
+        if device["id"] == device_id:
+            device["stateSource"] = "ha"
+
+
+def report(seq: int, *states: dict[str, Any], session: int = 1764769912000) -> dict[str, Any]:
+    return {"reporter": "ha", "session": session, "seq": seq, "states": list(states)}
+
+
+async def send_report(
+    ws: aiohttp.ClientWebSocketResponse,
+    body: dict[str, Any],
+    seen: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Send a report; return its ack, keeping the frames that came before it in `seen`."""
+    await ws.send_str(json.dumps({"action": "device_state", "msgId": 44, **body}))
+    while True:
+        frame = await ws.receive_json()
+        if frame.get("type") == "ack":
+            return frame
+        if seen is not None:
+            seen.append(frame)
+
+
+async def test_report_and_its_answer(bridge_hub: FakeBridgeHub) -> None:
+    """13.4: the firmware's example shapes; a rejected entry; the event of what changed."""
+    example = load_json("device_state/device_state_report")
+    plain_ha(bridge_hub)
+    tv = {**example["request"]["states"][0], "device": "70321456"}
+    unknown = example["request"]["states"][1]
+    probe = {"device": "70321457", "available": True, "power": "on"}
+    async with aiohttp.ClientSession() as session:
+        ws = await connect(bridge_hub, session)
+        seen: list[dict[str, Any]] = []
+        answer = await send_report(ws, report(17, tv, unknown, probe), seen)
+        assert answer.keys() == example["ws_response"].keys()
+        assert (answer["ok"], answer["accepted"]) == (True, 1)
+        assert answer["rejected"] == [
+            example["response"]["rejected"][0],
+            {"device": "70321457", "error": "state source is assumed"},
+        ]
+        (event,) = seen
+        assert event["type"] == "device_state"
+        assert [e["device"] for e in event["devices"]] == ["70321456"]
+        # 13.4 checks the 429 before the 409s: a second later the old seq is refused
+        bridge_hub.last_report_at = None
+        again = await send_report(ws, report(17, tv))
+        assert again.keys() == example["ws_refused"].keys()
+        assert (again["code"], again["error"], again["last_seq"]) == (409, "seq not newer", 17)
+        await ws.close()
+
+
+async def test_report_refusals(bridge_hub: FakeBridgeHub) -> None:
+    """403 for a user first, then 400s, 403 (the bridge's place), 429, 409 session older."""
+    plain_ha(bridge_hub)
+    entry = {"device": "70321456", "available": True, "power": "on"}
+    async with aiohttp.ClientSession() as session:
+        ws = await connect(bridge_hub, session)
+        for body, error in (
+            ({**report(1, entry), "reporter": "plugin"}, "plugins report"),
+            ({**report(1, entry), "seq": 1.5}, "seq must be"),
+            ({k: v for k, v in report(1, entry).items() if k != "reporter"}, "reporter required"),
+            # device_state.c checks the reporter before the session
+            ({**report(1, entry), "reporter": 7, "session": -1}, "reporter required"),
+            ({**report(1, entry), "states": {}}, "states must be an array"),
+            (report(1, entry, entry), "named twice"),
+            (report(1, *({"device": str(n)} for n in range(97))), "device limit (96)"),
+            (report(1, {"available": True}), "states[0] needs a device id"),
+            (report(1, {**entry, "device": "x" * 64}), "1 to 63 bytes"),
+            (report(1, {**entry, "device": ""}), "1 to 63 bytes"),
+        ):
+            answer = await send_report(ws, body)
+            assert (answer["code"], error in answer["error"]) == (400, True), body
+        user = await connect(bridge_hub, session, USER_TOKEN)
+        # 11.4, 11.5: the role is checked first, a malformed report from a user gets 403 too
+        for body in (report(1, entry), {**report(1, entry), "seq": 1.5}):
+            answer = await send_report(user, body)
+            assert (answer["code"], answer["error"]) == (403, "Forbidden: Admin access required")
+        await user.close()
+        assert (await send_report(ws, report(5, entry)))["ok"] is True
+        too_soon = await send_report(ws, report(6, entry))
+        assert (too_soon["code"], too_soon["retry_after"]) == (429, 1)
+        bridge_hub.last_report_at = None
+        older = await send_report(ws, report(7, entry, session=1))
+        assert (older["code"], older["last_session"]) == (409, 1764769912000)
+        # A stored instance: only the bridge reports, REST and other sockets get 403
+        await send_catalog(ws, example())
+        other = await connect(bridge_hub, session)
+        refused = await send_report(other, report(8, entry))
+        assert refused["error"] == "reporter ha is the Home Assistant bridge"
+        await other.close()
+        async with session.post(
+            f"http://{bridge_hub.host}:{bridge_hub.port}/api/device-state",
+            json=report(8, entry),
+            headers={"Authorization": f"Bearer {ADMIN_TOKEN}"},
+        ) as response:
+            assert response.status == 403
+        bridge_hub.last_report_at = None
+        assert (await send_report(ws, report(8, entry)))["ok"] is True
+        await ws.close()
+
+
+async def test_report_over_rest(bridge_hub: FakeBridgeHub) -> None:
+    """Without a stored instance REST takes a report; its answer carries the status."""
+    plain_ha(bridge_hub)
+    url = f"http://{bridge_hub.host}:{bridge_hub.port}/api/device-state"
+    entry = {"device": "70321456", "available": False, "power": "on", "app": "\x07"}
+    headers = {"Authorization": f"Bearer {ADMIN_TOKEN}"}
+    async with aiohttp.ClientSession() as session:
+        async with session.post(url, json=report(1, entry), headers=headers) as response:
+            answer = await response.json()
+        assert (response.status, answer["rejected"][0]["error"]) == (
+            200,
+            "app must be UTF-8 text without control characters",
+        )
+        assert bridge_hub.reports[0]["via"] == "rest"
+        # Not JSON: 400, as the firmware answers it
+        async with session.post(url, data=b"{", headers=headers) as response:
+            assert response.status == 400
+            assert (await response.json())["error"] == "the report is not valid JSON (an object)"
+
+
+async def test_report_values_and_rule_1(bridge_hub: FakeBridgeHub) -> None:
+    """parse_entry_values; an empty app; rule 1 events; the 90 s rule; a 500."""
+    plain_ha(bridge_hub)
+    plain_ha(bridge_hub, "70321457")
+    tv = {"device": "70321456", "available": True, "power": "on"}
+    other = {"device": "70321457", "available": True, "power": "off"}
+    now = [1000.0]
+    bridge_hub.clock = lambda: now[0]
+    async with aiohttp.ClientSession() as session:
+        ws = await connect(bridge_hub, session)
+        seq = 0
+        for field, value, error in (
+            ("volume", 1.5, "volume must be from 0 to 1, or null"),
+            ("level", -0.1, "level must be from 0 to 1, or null"),
+            ("muted", "no", "muted must be true, false or null"),
+            ("playing", "buffering", "playing must be playing, paused, idle or null"),
+            ("input", "", "input must be a name of 1 to 63 bytes, or null"),
+            ("app", "x" * 33, "app must be a string of at most 32 bytes, or null"),
+            ("available", None, "available must be true or false"),
+        ):
+            seq += 1
+            now[0] += 2
+            answer = await send_report(ws, report(seq, {**tv, field: value}, other))
+            assert answer["rejected"] == [{"device": "70321456", "error": error}], field
+        # Values are checked before the device: a bad value of an unknown device says so
+        seq += 1
+        now[0] += 2
+        answer = await send_report(ws, report(seq, {"device": "5", "available": "x"}, tv))
+        assert answer["rejected"] == [{"device": "5", "error": "available must be true or false"}]
+        # An empty app is taken
+        seq += 1
+        now[0] += 2
+        assert (await send_report(ws, report(seq, {**tv, "app": ""}, other)))["accepted"] == 2
+        # Rule 1: the device left out goes to unknown, with an event
+        seq += 1
+        now[0] += 2
+        seen: list[dict[str, Any]] = []
+        await send_report(ws, report(seq, {**tv, "app": ""}), seen)
+        (event,) = seen
+        assert event["devices"] == [
+            {
+                "device": "70321457",
+                "source": "ha",
+                "available": False,
+                "power": "unknown",
+                **dict.fromkeys(("input", "volume", "muted", "playing", "app", "level")),
+            }
+        ]
+        # 90 s of silence: the session is forgotten, a lower one is taken
+        now[0] += 90
+        assert (await send_report(ws, report(1, tv, session=5)))["ok"] is True
+        assert bridge_hub.device_states["70321456"]["power"] == "on"
+        # 500: nothing applied
+        bridge_hub.report_fails = True
+        now[0] += 2
+        answer = await send_report(ws, report(2, other, session=5))
+        assert (answer["code"], answer["error"]) == (500, "out of memory")
+        assert bridge_hub.report_seq == 1
+        await ws.close()
+
+
+async def test_status_after_the_ack(bridge_hub: FakeBridgeHub) -> None:
+    """With the gate closed the ack of a catalog comes before its ha_bridge event."""
+    bridge_hub.status_gate = asyncio.Event()
+    async with aiohttp.ClientSession() as session:
+        ws = await connect(bridge_hub, session)
+        seen: list[dict[str, Any]] = []
+        answer = await send_catalog(ws, example(), seen)
+        assert answer["ok"] is True
+        assert seen == []
+        bridge_hub.status_gate.set()
+        event = await ws.receive_json()
+        assert (event["type"], event["instance"]) == ("ha_bridge", example()["instance"])
+        await ws.close()

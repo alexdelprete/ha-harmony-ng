@@ -139,7 +139,22 @@ which runs it as a service call.
 - Nothing changes while nothing is exported: no catalog, no request, no new entity. Exported
   entities get no Harmony NG device or entity in Home Assistant.
 
-The Hub shows no state for these devices yet: state reports come in a later step.
+### Reporting device state to the Hub
+
+On firmware that takes device state reports (Harmony-NG `device_state_reports`), Home Assistant
+tells the Hub whether its devices are on, which input they are on, and for media players the
+volume, mute, playing state and app. The Hub shows it, and its activity engine will use power and
+input to skip steps that are already done.
+
+- Exported entities report their own state: the export marks each of them as reported.
+- A plain Hub device, such as an infrared TV, takes its state from an entity you choose in the
+  options step **Report state to Harmony-NG**. First set the device's state source to Home
+  Assistant on the Hub (the device editor of its web UI); the step lists only those devices.
+- One report holds every device. Changes are sent within 2 seconds, a report goes at least every
+  30 seconds, and at once after the Hub restarts. A state Home Assistant does not know is sent as
+  unknown, never guessed.
+- While a Home Assistant instance is the Hub's bridge, only it may report. A repair says so when
+  the Hub refuses the reports.
 
 ## Actions
 
@@ -242,6 +257,8 @@ A name you set in Home Assistant stays in front.
   Hub's update state every few seconds while an install runs.
 - A remote's product name (Harmony Ultimate, Elite, 950 and so on) needs firmware that reports
   it. Until then a touchscreen remote is shown as "Harmony remote" without a model.
+- Reporting device state needs firmware with device state reports (Harmony-NG pull request 436,
+  not released yet). A cover reports its position but no power: Home Assistant has none for it.
 - Exporting entities needs firmware with the Home Assistant bridge, which no Harmony-NG release
   has yet. The Hub shows no state for exported devices, and the remotes show their command names
   until their firmware shows labels.

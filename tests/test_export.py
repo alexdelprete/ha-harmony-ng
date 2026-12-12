@@ -12,6 +12,7 @@ from custom_components.harmony_ng.export import (
     MAX_FRAME,
     CommandError,
     Profile,
+    _options,
     build_catalog,
     clean_text,
     grouped_key,
@@ -180,7 +181,7 @@ async def test_a_media_player(hass: HomeAssistant) -> None:
         "class": "toggle",
         "stateField": "muted",
     }
-    # Options: 1 to 31 bytes, no < or >, distinct, 16 at most, in the source list's order
+    # Options: 1 to 31 bytes of UTF-8, no < or >, distinct, 16 at most, in the source list's order
     source = device.command("input")
     assert source is not None
     assert source.options[:3] == ("HDMI 1", "HDMI 2", "App 0")
@@ -355,6 +356,9 @@ def test_clean_text_and_keys() -> None:
     assert clean_text("a\x00b\x7fc") == "a b c"
     assert clean_text("x" * 70) == "x" * 63
     assert clean_text("€" * 30, 31) == "€" * 10
+    # A lone surrogate is no UTF-8: cleaned out of a name, never an option
+    assert clean_text("TV \udcff") == "TV"
+    assert _options(["HDMI \udcff", "HDMI 1"]) == ("HDMI 1",)
     assert grouped_key("living_room") == "area:living_room:run"
     assert grouped_key(None) == "area:none:run"
     long = grouped_key("a" * 60)

@@ -67,6 +67,9 @@ class FakeTransport:
         self.bridge_replies: list[Mapping[str, Any] | Exception] = []
         self.bridge_requests: list[tuple[str, Mapping[str, Any]]] = []
         self.bridge_sent: list[Mapping[str, Any]] = []
+        # Device state reports over REST (API.md 13.4), and the answers to give them
+        self.rest_reports: list[Mapping[str, Any]] = []
+        self.rest_replies: list[Mapping[str, Any] | Exception] = []
 
     @property
     def hub_id(self) -> str | None:
@@ -109,6 +112,15 @@ class FakeTransport:
 
     async def bridge_send(self, frame: Mapping[str, Any]) -> None:
         self.bridge_sent.append(frame)
+
+    async def post_device_state(self, report: Mapping[str, Any]) -> Mapping[str, Any]:
+        self.rest_reports.append(report)
+        if self.rest_replies:
+            reply = self.rest_replies.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+        return {"ok": True, "accepted": len(report.get("states", [])), "rejected": []}
 
     async def connect(self) -> Snapshot:
         self.calls.append(("connect", ()))

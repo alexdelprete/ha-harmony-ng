@@ -1,0 +1,426 @@
+{
+  "type": "snapshot",
+  "hub": {
+    "hub_name": "Test Hub",
+    "hub_id": "20140101120000-000001",
+    "version": "4.0.0",
+    "api_version": 2,
+    "capabilities": [
+      "events",
+      "snapshot",
+      "ws_auth",
+      "ws_keepalive",
+      "ir_raw",
+      "ir_capture",
+      "mdns",
+      "legacy",
+      "mqtt_v2",
+      "rf_wake",
+      "update_state",
+      "sleep_timer",
+      "device_state",
+      "device_state_reports"
+    ],
+    "legacy_enabled": false,
+    "mdns_enabled": true,
+    "boot_time": 1796900083,
+    "ir_capture": false,
+    "updating": false,
+    "update_state": "idle",
+    "auth_enabled": false,
+    "uptime_sec": 38180
+  },
+  "activity_state": {
+    "type": "activity_state",
+    "seq": 1,
+    "ts": 1796938261,
+    "activity": "-1",
+    "state": 0,
+    "stateName": "idle",
+    "busy": false,
+    "sending": false,
+    "queued": null
+  },
+  "bt_status": {
+    "type": "bt_status",
+    "seq": 4,
+    "ts": 1796938262,
+    "backend": "btstack",
+    "pid": 1,
+    "state": "connecting",
+    "target": "11:22:33:44:55:66",
+    "last_button": "",
+    "last_seen": 0,
+    "remote": {
+      "connected": true,
+      "addr": "11:22:33:44:55:66"
+    },
+    "host": {
+      "connected": true,
+      "addr": "AA:BB:CC:DD:EE:FF",
+      "name": "Media Player",
+      "pairing": false
+    },
+    "pin": {
+      "state": "none",
+      "addr": "",
+      "name": "",
+      "reason": null
+    },
+    "hosts": [
+      {
+        "addr": "AA:BB:CC:DD:EE:01",
+        "name": "Television",
+        "connected": false,
+        "paired": true,
+        "cid": 2,
+        "profile": "keyboard",
+        "pages": [
+          "keyboard",
+          "media",
+          "mouse"
+        ],
+        "paired_pages": [
+          "keyboard",
+          "media",
+          "mouse"
+        ]
+      },
+      {
+        "addr": "AA:BB:CC:DD:EE:FF",
+        "name": "Media Player",
+        "connected": true,
+        "paired": true,
+        "cid": 6,
+        "profile": "keyboard",
+        "pages": [
+          "keyboard",
+          "media",
+          "mouse"
+        ],
+        "paired_pages": [
+          "keyboard",
+          "media",
+          "mouse"
+        ]
+      }
+    ],
+    "ok": true,
+    "running": true,
+    "connected": true,
+    "pairing": false
+  },
+  "rf_status": {
+    "type": "rf_status",
+    "seq": 5,
+    "ts": 1796938262,
+    "running": true,
+    "ok": true,
+    "fw_version": "v39.00",
+    "paired": true,
+    "rf_address": "A1B2C3D4",
+    "hub_rf_address": "A1B2C3D4",
+    "pairing_active": false,
+    "sync_pending": false,
+    "sync_pending_slot": 0,
+    "sync_pending_diff": "Hub configuration changed. Push settings to sync.",
+    "hub_config_version": 7,
+    "ota": {
+      "in_progress": false,
+      "slot": 0,
+      "status": 0,
+      "sent_bytes": 0,
+      "total_bytes": 0,
+      "sent_chunks": 0,
+      "total_chunks": 0,
+      "error": ""
+    },
+    "slots": [
+      {
+        "slot": 1,
+        "name": "Harmony Ultimate (Slot 1)",
+        "model": "ultimate",
+        "model_name": "Harmony Ultimate",
+        "skin": 100,
+        "equad_id": 16417,
+        "has_screen": true,
+        "gestures": false,
+        "supports_ota": true,
+        "active": true,
+        "in_sync": true,
+        "address": "E5F60718",
+        "rf_address": "E5F60718",
+        "sw_version": "4.0.0",
+        "remote_id": "20141001120000-000002",
+        "ota_sent": null,
+        "ota_available": false,
+        "needs_usb": false,
+        "config_version": 7,
+        "battery": {
+          "percent": 87,
+          "charging": false,
+          "voltage_mv": 3980,
+          "reported_at": 1794000000,
+          "restored": false
+        },
+        "link": {
+          "frames_rx": 120,
+          "acked_sent": 12,
+          "acked_ok": 12,
+          "retries": 0,
+          "naks": 0,
+          "key_events": 0,
+          "key_events_lost": 0,
+          "key_lost_press": 0,
+          "key_lost_release": 0,
+          "key_lost_other": 0,
+          "last_seen_s": 2
+        }
+      },
+      {
+        "slot": 2,
+        "name": "Harmony Remote (Slot 2)",
+        "model": "unknown",
+        "model_name": null,
+        "skin": null,
+        "equad_id": null,
+        "has_screen": true,
+        "gestures": false,
+        "supports_ota": true,
+        "active": false,
+        "in_sync": false,
+        "address": "None",
+        "rf_address": "None",
+        "sw_version": "unknown",
+        "ota_sent": null,
+        "ota_available": false,
+        "needs_usb": false,
+        "config_version": 0,
+        "battery": {
+          "percent": 0,
+          "charging": false,
+          "voltage_mv": 0,
+          "reported_at": null,
+          "restored": false
+        },
+        "link": {
+          "frames_rx": 0,
+          "acked_sent": 0,
+          "acked_ok": 0,
+          "retries": 0,
+          "naks": 0,
+          "key_events": 0,
+          "key_events_lost": 0,
+          "key_lost_press": 0,
+          "key_lost_release": 0,
+          "key_lost_other": 0,
+          "last_seen_s": -1
+        }
+      },
+      {
+        "slot": 3,
+        "name": "Harmony Remote (Slot 3)",
+        "model": "unknown",
+        "model_name": null,
+        "skin": null,
+        "equad_id": null,
+        "has_screen": true,
+        "gestures": false,
+        "supports_ota": true,
+        "active": false,
+        "in_sync": false,
+        "address": "None",
+        "rf_address": "None",
+        "sw_version": "unknown",
+        "ota_sent": null,
+        "ota_available": false,
+        "needs_usb": false,
+        "config_version": 0,
+        "battery": {
+          "percent": 0,
+          "charging": false,
+          "voltage_mv": 0,
+          "reported_at": null,
+          "restored": false
+        },
+        "link": {
+          "frames_rx": 0,
+          "acked_sent": 0,
+          "acked_ok": 0,
+          "retries": 0,
+          "naks": 0,
+          "key_events": 0,
+          "key_events_lost": 0,
+          "key_lost_press": 0,
+          "key_lost_release": 0,
+          "key_lost_other": 0,
+          "last_seen_s": -1
+        }
+      },
+      {
+        "slot": 4,
+        "name": "Harmony Remote (Slot 4)",
+        "model": "unknown",
+        "model_name": null,
+        "skin": null,
+        "equad_id": null,
+        "has_screen": true,
+        "gestures": false,
+        "supports_ota": true,
+        "active": false,
+        "in_sync": false,
+        "address": "None",
+        "rf_address": "None",
+        "sw_version": "unknown",
+        "ota_sent": null,
+        "ota_available": false,
+        "needs_usb": false,
+        "config_version": 0,
+        "battery": {
+          "percent": 0,
+          "charging": false,
+          "voltage_mv": 0,
+          "reported_at": null,
+          "restored": false
+        },
+        "link": {
+          "frames_rx": 0,
+          "acked_sent": 0,
+          "acked_ok": 0,
+          "retries": 0,
+          "naks": 0,
+          "key_events": 0,
+          "key_events_lost": 0,
+          "key_lost_press": 0,
+          "key_lost_release": 0,
+          "key_lost_other": 0,
+          "last_seen_s": -1
+        }
+      },
+      {
+        "slot": 5,
+        "name": "Harmony Remote (Slot 5)",
+        "model": "unknown",
+        "model_name": null,
+        "skin": null,
+        "equad_id": null,
+        "has_screen": true,
+        "gestures": false,
+        "supports_ota": true,
+        "active": false,
+        "in_sync": false,
+        "address": "None",
+        "rf_address": "None",
+        "sw_version": "unknown",
+        "ota_sent": null,
+        "ota_available": false,
+        "needs_usb": false,
+        "config_version": 0,
+        "battery": {
+          "percent": 0,
+          "charging": false,
+          "voltage_mv": 0,
+          "reported_at": null,
+          "restored": false
+        },
+        "link": {
+          "frames_rx": 0,
+          "acked_sent": 0,
+          "acked_ok": 0,
+          "retries": 0,
+          "naks": 0,
+          "key_events": 0,
+          "key_events_lost": 0,
+          "key_lost_press": 0,
+          "key_lost_release": 0,
+          "key_lost_other": 0,
+          "last_seen_s": -1
+        }
+      },
+      {
+        "slot": 6,
+        "name": "Harmony Remote (Slot 6)",
+        "model": "unknown",
+        "model_name": null,
+        "skin": null,
+        "equad_id": null,
+        "has_screen": true,
+        "gestures": false,
+        "supports_ota": true,
+        "active": false,
+        "in_sync": false,
+        "address": "None",
+        "rf_address": "None",
+        "sw_version": "unknown",
+        "ota_sent": null,
+        "ota_available": false,
+        "needs_usb": false,
+        "config_version": 0,
+        "battery": {
+          "percent": 0,
+          "charging": false,
+          "voltage_mv": 0,
+          "reported_at": null,
+          "restored": false
+        },
+        "link": {
+          "frames_rx": 0,
+          "acked_sent": 0,
+          "acked_ok": 0,
+          "retries": 0,
+          "naks": 0,
+          "key_events": 0,
+          "key_events_lost": 0,
+          "key_lost_press": 0,
+          "key_lost_release": 0,
+          "key_lost_other": 0,
+          "last_seen_s": -1
+        }
+      }
+    ]
+  },
+  "sleep_timer": {
+    "active": false,
+    "activity": null,
+    "minutes": null,
+    "endsAt": null,
+    "remainingS": null
+  },
+  "mqtt_status": {
+    "type": "mqtt_status",
+    "seq": 2,
+    "ts": 1796938261,
+    "enabled": false,
+    "connected": false,
+    "broker": "",
+    "port": 1883,
+    "baseTopic": "harmony/hub",
+    "haDiscovery": true
+  },
+  "device_state": [
+    {
+      "device": "1",
+      "source": "ha",
+      "available": false,
+      "power": "unknown",
+      "input": null,
+      "volume": null,
+      "muted": null,
+      "playing": null,
+      "app": null,
+      "level": null,
+      "since": 1796938261,
+      "age": null
+    }
+  ],
+  "config": {
+    "files": {
+      "devices": 1796938261,
+      "activities": 1796938261,
+      "settings": 1796938261,
+      "remote_map": 1796938261
+    }
+  },
+  "seq": 5,
+  "ts": 1796938263
+}
