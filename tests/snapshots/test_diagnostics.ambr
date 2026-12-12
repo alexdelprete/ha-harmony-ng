@@ -134,6 +134,12 @@
             'model': 'OLED65C2',
             'mqtt': False,
             'name': 'LG OLED TV',
+            'power_always_on': False,
+            'power_off_sequence': list([
+            ]),
+            'power_on_sequence': list([
+            ]),
+            'state_source': None,
             'type': 'Television',
           }),
           dict({
@@ -150,6 +156,12 @@
             'model': 'Arc',
             'mqtt': False,
             'name': 'Soundbar',
+            'power_always_on': False,
+            'power_off_sequence': list([
+            ]),
+            'power_on_sequence': list([
+            ]),
+            'state_source': None,
             'type': 'Audio',
           }),
           dict({
@@ -165,6 +177,12 @@
             'model': '4K',
             'mqtt': False,
             'name': 'Apple TV',
+            'power_always_on': False,
+            'power_off_sequence': list([
+            ]),
+            'power_on_sequence': list([
+            ]),
+            'state_source': None,
             'type': 'Streaming Media Player',
           }),
         ]),

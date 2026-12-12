@@ -25,6 +25,10 @@ CAP_UPDATE_STATE: Final = "update_state"
 """The update state in the hub object, pushed on change, and the `update_status` action."""
 CAP_HA_BRIDGE: Final = "ha_bridge"
 """The Home Assistant bridge of API.md section 12: catalog, commands, bridge status."""
+CAP_DEVICE_STATE: Final = "device_state"
+"""The device state of API.md 13.5: `GET /api/device-state`, the event, the snapshot key."""
+CAP_DEVICE_STATE_REPORTS: Final = "device_state_reports"
+"""Reports of the `ha` state source are accepted (API.md 13.4)."""
 
 ALL_CAPABILITIES: Final = frozenset(
     {
@@ -40,5 +44,7 @@ ALL_CAPABILITIES: Final = frozenset(
         CAP_LEGACY,
         CAP_UPDATE_STATE,
         CAP_HA_BRIDGE,
+        CAP_DEVICE_STATE,
+        CAP_DEVICE_STATE_REPORTS,
     }
 )

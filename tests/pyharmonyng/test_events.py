@@ -106,6 +106,7 @@ def test_event_types_listed() -> None:
         "update_state",
         "sleep_timer",
         "ha_bridge",
+        "device_state",
     } == EVENT_TYPES
 
 
