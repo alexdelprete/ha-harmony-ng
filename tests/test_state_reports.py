@@ -423,7 +423,7 @@ async def test_not_an_admin(
     await until(lambda: issue(hass))
     found = issue(hass)
     assert found is not None
-    assert found.translation_placeholders["error"] == "403: admin only"
+    assert found.translation_placeholders["error"] == "403: Forbidden: Admin access required"
     await hass.config_entries.async_unload(entry.entry_id)
 
 

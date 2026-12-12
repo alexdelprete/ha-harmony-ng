@@ -290,7 +290,7 @@ class FakeBridgeHub(FakeHub):
     async def _report(
         self, report: Any, *, ws: web.WebSocketResponse | None, role: str | None
     ) -> dict[str, Any]:
-        """Answer a report as 13.4 orders the checks: 400s, 403, 429, 409s, then entries."""
+        """Answer a report: the admin role first, then 13.4's order: 400s, 403, 429, 409s, entries."""
         self.reports.append({"report": report, "via": "rest" if ws is None else "ws"})
         answer = self._check_report(report, ws=ws, role=role)
         self.report_answers.append(answer)
@@ -306,6 +306,9 @@ class FakeBridgeHub(FakeHub):
         def refuse(code: int, error: str, **fields: Any) -> dict[str, Any]:
             return {"ok": False, "code": code, "error": error, **fields}
 
+        # 11.4, 11.5: the role is checked before the report is read (hub_cmd.c, http_auth.c)
+        if role != "admin":
+            return refuse(403, "Forbidden: Admin access required")
         if not isinstance(report, dict):
             return refuse(400, "not a JSON object")
         session, seq, states = report.get("session"), report.get("seq"), report.get("states")
@@ -325,8 +328,6 @@ class FakeBridgeHub(FakeHub):
             names.append(item["device"])
         if len(set(names)) != len(names):
             return refuse(400, "states: a device named twice")
-        if role != "admin":
-            return refuse(403, "admin only")
         if self.instance is not None and (ws is None or ws is not self.bridge):
             return refuse(403, "reporter ha is the Home Assistant bridge")
         now = self.clock()

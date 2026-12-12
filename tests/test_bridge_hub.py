@@ -269,7 +269,7 @@ async def test_report_and_its_answer(bridge_hub: FakeBridgeHub) -> None:
 
 
 async def test_report_refusals(bridge_hub: FakeBridgeHub) -> None:
-    """400s, 403 (admin only, the bridge's place), 429 and 409 session older, in 13.4's order."""
+    """403 for a user first, then 400s, 403 (the bridge's place), 429, 409 session older."""
     plain_ha(bridge_hub)
     entry = {"device": "70321456", "available": True, "power": "on"}
     async with aiohttp.ClientSession() as session:
@@ -285,7 +285,10 @@ async def test_report_refusals(bridge_hub: FakeBridgeHub) -> None:
             answer = await send_report(ws, body)
             assert (answer["code"], error in answer["error"]) == (400, True), body
         user = await connect(bridge_hub, session, USER_TOKEN)
-        assert (await send_report(user, report(1, entry)))["error"] == "admin only"
+        # 11.4, 11.5: the role is checked first, a malformed report from a user gets 403 too
+        for body in (report(1, entry), {**report(1, entry), "seq": 1.5}):
+            answer = await send_report(user, body)
+            assert (answer["code"], answer["error"]) == (403, "Forbidden: Admin access required")
         await user.close()
         assert (await send_report(ws, report(5, entry)))["ok"] is True
         too_soon = await send_report(ws, report(6, entry))
