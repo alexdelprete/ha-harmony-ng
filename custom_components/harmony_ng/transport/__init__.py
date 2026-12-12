@@ -69,6 +69,9 @@ class HarmonyNgTransport(Protocol):
     async def bridge_send(self, frame: Mapping[str, Any]) -> None:
         """Send a frame the Hub does not answer (`ha_command_result`)."""
 
+    async def post_device_state(self, report: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Send a device state report over REST and return the answer, a refusal included."""
+
     async def connect(self) -> Snapshot:
         """Validate the Hub, open the push channel and return the first snapshot."""
 

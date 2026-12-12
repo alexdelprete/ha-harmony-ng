@@ -35,7 +35,13 @@ from .const import (
     ISSUE_BRIDGE_REFUSED,
 )
 from .export import MAX_FRAME, Catalog, CommandError, LeftOut, Profile, build_catalog, reliable
-from .pyharmonyng import CAP_HA_BRIDGE, HaBridgeStatus, HarmonyNgError, HarmonyNgProtocolError
+from .pyharmonyng import (
+    CAP_DEVICE_STATE_REPORTS,
+    CAP_HA_BRIDGE,
+    HaBridgeStatus,
+    HarmonyNgError,
+    HarmonyNgProtocolError,
+)
 from .transport import HarmonyNgTransport
 
 _LOGGER = logging.getLogger(__name__)
@@ -92,11 +98,47 @@ class HaBridge:
         self._unsub_listeners: list[Callable[[], None]] = []
         self._tails: dict[str, asyncio.Task[None]] = {}
         self._results: set[_Result] = set()
+        # The state reporter needs this connection to be the bridge (13.4)
+        self._needed = False
+        self._accepted_listeners: list[Callable[[], None]] = []
 
     @property
     def active(self) -> bool:
         """Return whether there is anything to tell the Hub."""
-        return bool(self._export) or self._hub_holds
+        return bool(self._export) or self._hub_holds or self._needed
+
+    @property
+    def is_bridge(self) -> bool:
+        """Return whether the Hub accepted a catalog on this connection: it is the bridge."""
+        return self._acked_here
+
+    @callback
+    def async_add_accepted_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
+        """Call `listener` after every catalog the Hub accepts."""
+        self._accepted_listeners.append(listener)
+
+        @callback
+        def remove() -> None:
+            self._accepted_listeners.remove(listener)
+
+        return remove
+
+    @callback
+    def async_need_bridge(self, *, needed: bool = True) -> None:
+        """Make this connection the bridge for the state reporter, or stop needing it.
+
+        While the Hub stores this instance, reports are taken only from the bridge's
+        connection (API.md 13.4), so a catalog goes first, an empty one if nothing is
+        exported.
+        """
+        if needed == self._needed:
+            if needed and not self._acked_here:
+                self._schedule(0)
+            return
+        self._needed = needed
+        self._listen()
+        if needed:
+            self._schedule(0)
 
     @property
     def export(self) -> tuple[str, ...]:
@@ -228,6 +270,7 @@ class HaBridge:
             export=self._export if export is None else export,
             names=self._names,
             profiles=self._profiles,
+            report_state=CAP_DEVICE_STATE_REPORTS in self.transport.capabilities,
         )
 
     async def async_instance(self) -> str:
@@ -247,8 +290,8 @@ class HaBridge:
                     _LOGGER.warning("%s is not exported to the Hub: %s", left.entity, left.reason)
                 self.left_out = catalog.left_out
             body = catalog.to_json()
-            if not catalog.devices and not self._hub_holds:
-                # Nothing exported, nothing held: nothing to say
+            if not catalog.devices and not self._hub_holds and not self._needed:
+                # Nothing exported, nothing held, no reporter waiting: nothing to say
                 return
             if self._acked_here and body == self._hub_body:
                 # Unchanged (a rename of an entity id, a state that came back): the
@@ -366,6 +409,8 @@ class HaBridge:
         if not self._hub_holds:
             # The Hub dropped every device: nothing to do until something is exported
             self._listen()
+        for listener in list(self._accepted_listeners):
+            listener()
 
     @callback
     def _refused(self, issue: str, placeholders: dict[str, str]) -> None:

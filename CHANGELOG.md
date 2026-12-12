@@ -18,10 +18,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refuses the export. Needs firmware with the bridge, authentication on and an admin token;
   nothing changes for entries that export nothing.
 
+- Report state to Harmony-NG (Harmony-NG roadmap 4.1): Home Assistant reports the state of the
+  exported entities, and of the plain Hub devices whose state source is Home Assistant, each
+  from the entity chosen in a new options step. One report for every device, changes within
+  2 seconds, at least every 30 seconds, at once after a reconnect; every answer of the Hub is
+  handled, and a repair shows a refusal. Needs firmware with `device_state_reports`.
+
 ### Changed
 
-- The options open on a menu: the remote settings, and Export to Harmony-NG. Saving the
-  settings keeps the export.
+- The options open on a menu: the remote settings, Export to Harmony-NG and Report state to
+  Harmony-NG. Saving the settings keeps the export and the state mapping.
 - A remote that reports its unit id for the first time is re-keyed in place: it keeps its
   device and entities, and the entry no longer reloads (Harmony-NG roadmap 4.8).
 

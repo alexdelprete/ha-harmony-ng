@@ -41,6 +41,15 @@
       'unique_id': '**REDACTED**',
       'version': 1,
     }),
+    'reports': dict({
+      'devices': list([
+      ]),
+      'last_answer': None,
+      'mapped': 0,
+      'rejected': list([
+      ]),
+      'seq': 0,
+    }),
     'state': dict({
       'activities': list([
         dict({

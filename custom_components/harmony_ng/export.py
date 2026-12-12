@@ -277,7 +277,8 @@ class ExportDevice:
     area: str | None
     commands: tuple[ExportCommand, ...]
     state: bool = False
-    """Always false in this release: state reports (12.5) come with step 3 of the roadmap."""
+    """True when the integration reports the device's state (12.2, 13.4): per-entity devices
+    on a Hub that takes reports; never for grouped devices."""
 
     def to_json(self) -> dict[str, Any]:
         """Return the device as the catalog sends it (12.2)."""
@@ -465,6 +466,7 @@ def build_catalog(
     export: Sequence[str],
     names: Mapping[str, Mapping[str, str]],
     profiles: Mapping[str, Profile],
+    report_state: bool = False,
 ) -> Catalog:
     """Build the catalog of the exported entities.
 
@@ -477,6 +479,8 @@ def build_catalog(
             changes).
         profiles: the stored profiles by registry id, used while an entity is not
             reliable (`reliable`).
+        report_state: the Hub takes state reports (`device_state_reports`): each
+            per-entity device says it will report (`state: true`, 12.2).
     """
     registry = er.async_get(hass)
     left_out: list[LeftOut] = []
@@ -520,6 +524,7 @@ def build_catalog(
                 group=entry.domain,
                 area=area,
                 commands=tuple(commands),
+                state=report_state,
             )
         )
     areas = sorted(grouped.items(), key=lambda item: (area_name(hass, item[0]) or "").casefold())

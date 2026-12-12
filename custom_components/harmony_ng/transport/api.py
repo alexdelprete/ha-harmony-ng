@@ -122,6 +122,10 @@ class ApiTransport:
             raise HarmonyNgConnectionError("the WebSocket is not connected")
         await self._listener.send_frame(frame)
 
+    async def post_device_state(self, report: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Send a device state report over REST, for one too large for a WebSocket frame."""
+        return await self._client.post_device_state(report)
+
     async def connect(self) -> Snapshot:
         """Read the status, then open the WebSocket and return its snapshot."""
         self._status = await self._client.get_status()

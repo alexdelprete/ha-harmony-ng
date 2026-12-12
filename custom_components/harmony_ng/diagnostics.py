@@ -23,6 +23,7 @@ async def async_get_config_entry_diagnostics(
         return {"entry": async_redact_data(entry.as_dict(), TO_REDACT), "state": None}
     coordinator = entry.runtime_data.coordinator
     bridge = entry.runtime_data.bridge
+    reporter = entry.runtime_data.reporter
     state = coordinator.data
     return {
         "entry": async_redact_data(entry.as_dict(), TO_REDACT),
@@ -36,6 +37,15 @@ async def async_get_config_entry_diagnostics(
             "device_ids": bridge.device_ids,
             "left_out": [_to_plain(left) for left in bridge.left_out],
             "last_answer": bridge.last_answer,
+        },
+        # Device state reports (API.md 13.4)
+        "reports": {
+            "devices": sorted(reporter.sources()),
+            "mapped": len(reporter.mapping),
+            "session": reporter.session,
+            "seq": reporter.seq,
+            "last_answer": reporter.last_answer,
+            "rejected": [dict(item) for item in reporter.rejected],
         },
     }
 

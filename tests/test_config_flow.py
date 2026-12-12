@@ -301,7 +301,7 @@ async def test_options_flow(hass: HomeAssistant, init_integration: MockConfigEnt
     hass.config_entries.async_update_entry(entry, options={"export": ["abc"]})
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["type"] is FlowResultType.MENU
-    assert result["menu_options"] == ["settings", "export"]
+    assert result["menu_options"] == ["settings", "export", "state"]
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"next_step_id": "settings"}
     )

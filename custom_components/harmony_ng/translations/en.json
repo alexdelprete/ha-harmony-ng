@@ -64,7 +64,8 @@
         "title": "Harmony NG options",
         "menu_options": {
           "settings": "Remote settings",
-          "export": "Export to Harmony-NG"
+          "export": "Export to Harmony-NG",
+          "state": "Report state to Harmony-NG"
         }
       },
       "settings": {
@@ -87,17 +88,24 @@
         "data_description": {
           "export": "At most 64 Hub devices, and 24 scenes, scripts and buttons per area. A name may not be one the Hub already uses."
         }
+      },
+      "state": {
+        "title": "Report state to Harmony-NG",
+        "description": "The Hub takes the state of a device whose state source is Home Assistant. Choose, for each such device, the entity that tells its state: for a TV, its media player. Leave a device empty to stop reporting it. A device appears here once its state source is set to Home Assistant on the Hub."
       }
     },
     "error": {
-      "export_refused": "The Hub cannot take this export: {problems}."
+      "export_refused": "The Hub cannot take this export: {problems}.",
+      "state_refused": "The Hub cannot take these entities: {problems}."
     },
     "abort": {
       "not_loaded": "The Hub is not connected. Try again when the integration has loaded.",
       "cannot_connect": "Failed to connect to the Hub.",
       "bridge_firmware_too_old": "The Hub's firmware has no Home Assistant bridge yet. Update Harmony-NG on the Hub to export entities.",
       "bridge_needs_admin": "Exporting entities needs the Personal Access Token of an admin account. Use Reconfigure on this entry to enter one.",
-      "bridge_auth_off": "Authentication is off on the Hub. The Hub takes exported entities only while authentication is on: turn it on in the Hub's web UI, then use Reconfigure on this entry to enter an admin's Personal Access Token."
+      "bridge_auth_off": "Authentication is off on the Hub. The Hub takes exported entities only while authentication is on: turn it on in the Hub's web UI, then use Reconfigure on this entry to enter an admin's Personal Access Token.",
+      "state_firmware_too_old": "The Hub's firmware does not take device state reports yet. Update Harmony-NG on the Hub.",
+      "state_no_device": "No Hub device takes its state from Home Assistant. Set a device's state source to Home Assistant in the Hub's web UI (the device editor), or with device-save and \"stateSource\": \"ha\", then come back here."
     }
   },
   "selector": {
@@ -476,6 +484,10 @@
     "bridge_refused": {
       "title": "{name} refused the exported entities",
       "description": "The Hub did not take the entities exported to it, and keeps what it had: {error}. For a name already in use on the Hub, rename the entity in Home Assistant or the Hub device. The export is sent again with the next change."
+    },
+    "state_reports_refused": {
+      "title": "{name} does not take the device state",
+      "description": "The Hub refused the device state Home Assistant reports: {error}. When another Home Assistant instance is the Hub's bridge, only it may report; otherwise check that this entry's token is an admin's. The report is sent again with the next change."
     }
   }
 }

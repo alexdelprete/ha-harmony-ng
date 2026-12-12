@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 import probatio
 
@@ -32,6 +32,7 @@ from .const import (
     CONF_DEFAULT_ACTIVITY,
     CONF_DELAY_SECS,
     CONF_EXPORT,
+    CONF_STATE_ENTITIES,
     CONF_TOKEN,
     DEFAULT_DELAY_SECS,
     DEFAULT_PORT,
@@ -44,6 +45,7 @@ from .const import (
 )
 from .export import EXPORT_DOMAINS, MAX_FRAME
 from .pyharmonyng import (
+    CAP_DEVICE_STATE_REPORTS,
     CAP_HA_BRIDGE,
     MIN_API_VERSION,
     HarmonyNgApiError,
@@ -296,7 +298,7 @@ class HarmonyNgOptionsFlow(OptionsFlowWithReload):
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Offer the two steps."""
-        return self.async_show_menu(step_id="init", menu_options=["settings", "export"])
+        return self.async_show_menu(step_id="init", menu_options=["settings", "export", "state"])
 
     async def async_step_settings(
         self, user_input: dict[str, Any] | None = None
@@ -378,6 +380,84 @@ class HarmonyNgOptionsFlow(OptionsFlowWithReload):
             errors=errors,
             description_placeholders=placeholders,
         )
+
+    async def async_step_state(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Choose, per Hub device with the state source `ha`, the entity that reports its state.
+
+        Harmony-NG docs/API.md 13.4: the Hub takes reports for a device whose `stateSource`
+        is `ha`; the user sets it on the Hub (its web UI's device editor, or `device-save`).
+        """
+        entry = self.config_entry
+        runtime = getattr(entry, "runtime_data", None)
+        if runtime is None or runtime.coordinator.data is None:
+            return self.async_abort(reason="not_loaded")
+        if not runtime.coordinator.data.has(CAP_DEVICE_STATE_REPORTS):
+            return self.async_abort(reason="state_firmware_too_old")
+        devices = [
+            device
+            for device in runtime.coordinator.data.inventory.devices
+            if device.state_source == "ha"
+        ]
+        if not devices:
+            return self.async_abort(reason="state_no_device")
+        registry = er.async_get(self.hass)
+        errors: dict[str, str] = {}
+        placeholders = {"problems": ""}
+        if user_input is not None:
+            mapping: dict[str, str] = {}
+            problems: list[str] = []
+            for device in devices:
+                entity_id = user_input.get(device.name)
+                if not entity_id:
+                    continue
+                entity = registry.async_get(entity_id)
+                if entity is None:
+                    problems.append(f"{entity_id} has no unique id")
+                elif entity.platform == DOMAIN:
+                    problems.append(f"{entity_id} belongs to this integration")
+                else:
+                    mapping[device.id] = entity.id
+            if problems:
+                errors["base"] = "state_refused"
+                placeholders["problems"] = "; ".join(problems)
+            else:
+                # The reports start without a reload of the entry
+                self.automatic_reload = False
+                runtime.reporter.async_set_mapping(mapping)
+                return self.async_create_entry(data={**entry.options, CONF_STATE_ENTITIES: mapping})
+        current = entry.options.get(CONF_STATE_ENTITIES, {})
+        fields: dict[Any, Any] = {}
+        for device in devices:
+            entity_id = (
+                er.async_resolve_entity_id(registry, current[device.id])
+                if device.id in current
+                else None
+            )
+            key = (
+                probatio.Optional(device.name, description={"suggested_value": entity_id})
+                if entity_id
+                else probatio.Optional(device.name)
+            )
+            fields[key] = EntitySelector(EntitySelectorConfig(domain=list(STATE_DOMAINS)))
+        return self.async_show_form(
+            step_id="state",
+            data_schema=probatio.Schema(fields),
+            errors=errors,
+            description_placeholders=placeholders,
+        )
+
+
+# The entities whose state the reporter maps (report.state_entry); anything with on and off
+STATE_DOMAINS: Final = (
+    "binary_sensor",
+    "cover",
+    "fan",
+    "input_boolean",
+    "light",
+    "media_player",
+    "remote",
+    "switch",
+)
 
 
 async def _check_export(

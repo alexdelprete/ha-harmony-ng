@@ -677,7 +677,7 @@ run as service calls. State reports (12.5, step 3) and the remote's part (step 2
   registries, never from states, so a catalog sent at startup is complete. What an entity offers is stored as a
   profile while the entity is available (a media player only while it is on) and reused while it is not, so a
   catalog never drops commands that bindings name. Commands carry an explicit `class`; sliders and the Input select
-  their `stateField`. `state` is `false` for every device until state reports exist.
+  their `stateField`. `state` is `true` for per-entity devices on a Hub that takes reports (7.4), else `false`.
 - **Domains.** One device per light, switch, input boolean, fan, cover and media player; one per area, keyed
   `area:<area id>:run`, for scenes, scripts and buttons, with one `action` command each keyed by the entity's
   registry id. A media player's sources become the options of one Input select: those of 1 to 31 bytes without `<`,
@@ -705,3 +705,31 @@ run as service calls. State reports (12.5, step 3) and the remote's part (step 2
 - **Tests.** `tests/bridge_hub.py` is a fake Hub with the Hub side of section 12 (capability, admin auth, the one
   instance rule, every catalog rule and refusal, `ha_command` out, the result in, the status); `test_bridge_hub.py`
   pins it to the section's example frames. `test_bridge.py` runs the real transport against it.
+
+### 7.4 Device state reports (roadmap 4.1)
+
+The integration reports the state of Home Assistant entities to the Hub, as Harmony-NG `docs/API.md` 13.4 describes
+(firmware PR 436, capability `device_state_reports`). `report.py` holds the mapping and the reporter.
+
+- **Devices.** Exported devices (section 12) report their entity's state: on a Hub that takes reports, the catalog
+  marks every per-entity device `"state": true`, never a grouped device. Plain Hub devices whose `stateSource` is `ha`
+  report the entity chosen in the options step "Report state to Harmony-NG" (options `state_entities`: Hub device id
+  to entity registry id). A mapped device whose `stateSource` is no longer `ha`, or whose entity is gone, is left out.
+- **Mapping.** `power` follows a closed list: `standby` and `off` are `off`; `idle`, `playing`, `paused` and `on` are
+  `on`; anything else is `unknown`. `unavailable`, or a missing entity, is `available: false`. A media player gives
+  `input` (its `source`), `volume`, `muted`, `playing` and `app` (`app_name`, else `media_title`); lights, fans and
+  covers give `level`. Text loses control characters (U+0000 to U+001F, U+007F to U+009F) and is cut to 63 or 32
+  bytes on a character boundary. A value out of range or of the wrong type is left out rather than sent, since the
+  Hub would reject the whole entry. An exported device's `input` is sent only when it is one of its select's options.
+- **Timing.** One report holds every device. Changes are gathered for 2 s, a report goes at least every 30 s and at
+  most once a second, and at once after a connect, which covers a Hub restart. `session` is the start time in
+  milliseconds, `seq` grows with each report. With no device to report, nothing runs and nothing is sent: the Hub's
+  90 s rule makes the devices it had unknown (13.4 rules 3 and 4).
+- **Connection.** While the Hub stores this instance, reports go on the bridge's connection only: when this
+  connection is not the bridge yet, the bridge sends its catalog first, an empty one if nothing is exported, and the
+  report follows its ack. While another instance is stored, nothing is sent and a repair says why. Without a stored
+  instance the report goes on the entry's WebSocket (65535 bytes with an admin token and authentication on, else
+  4095), and over `POST /api/device-state` when it does not fit.
+- **Answers.** `rejected` entries are logged and shown in diagnostics. `409` with `last_seq` continues above it;
+  `409` with `last_session` starts a session above it; `429` waits `retry_after`. `400`, `403` and any other refusal
+  raise the repair `state_reports_refused` until a report passes.

@@ -25,6 +25,7 @@ from .const import (
     TRANSPORT_MQTT,
 )
 from .coordinator import HarmonyNgCoordinator
+from .report import StateReporter
 from .services import async_setup_services
 from .transport import HarmonyNgTransport
 from .transport.api import ApiTransport
@@ -38,6 +39,7 @@ class HarmonyNgData:
 
     coordinator: HarmonyNgCoordinator
     bridge: HaBridge
+    reporter: StateReporter
 
 
 type HarmonyNgConfigEntry = ConfigEntry[HarmonyNgData]
@@ -114,7 +116,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: HarmonyNgConfigEntry) ->
     await bridge.async_setup()
     # Registered at once, so a setup that fails below stops the bridge too
     entry.async_on_unload(bridge.async_stop)
-    entry.runtime_data = HarmonyNgData(coordinator=coordinator, bridge=bridge)
+    # Device state reports (API.md 13.4): idle unless the Hub takes them and a device has a source
+    reporter = StateReporter(hass, entry, coordinator, bridge)
+    entry.runtime_data = HarmonyNgData(coordinator=coordinator, bridge=bridge, reporter=reporter)
 
     # The Hub device exists before any entity, so remotes can link to it by
     # registry id (via_device_id) and the coordinator can find it by identifier.
@@ -135,6 +139,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: HarmonyNgConfigEntry) ->
     )
     bridge.async_status(coordinator.data.ha_bridge)
     bridge.async_connected()
+    reporter.async_setup()
+    entry.async_on_unload(coordinator.async_add_connect_listener(reporter.async_connected))
+    reporter.async_connected()
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: HarmonyNgConfigEntry) -> None:
