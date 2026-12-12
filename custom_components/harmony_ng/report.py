@@ -385,6 +385,7 @@ class StateReporter:
         # authentication is on (12.1); anywhere else 4095, and REST above that (13.4).
         # The bridge's own ack says so: the status event may come after it
         admin_frames = self.bridge.is_bridge
+        sent_at = self._clock()
         self._sending = True
         try:
             try:
@@ -411,11 +412,13 @@ class StateReporter:
             if self._again:
                 self._again = False
                 self._schedule(0)
-        self._answer(states, reply)
+        self._answer(states, reply, sent_at)
 
     @callback
-    def _answer(self, states: list[dict[str, Any]], reply: Mapping[str, Any]) -> None:
-        """Handle every answer of 13.4."""
+    def _answer(
+        self, states: list[dict[str, Any]], reply: Mapping[str, Any], sent_at: float
+    ) -> None:
+        """Handle every answer of 13.4; `sent_at` is when the report went."""
         self.last_answer = {
             key: reply.get(key)
             for key in (
@@ -445,7 +448,8 @@ class StateReporter:
                     )
             self.rejected = rejected
             self._clear_refusal()
-            self._schedule(HEARTBEAT)
+            # Rule 3: at least every 30 s, so counted from the send, not the answer
+            self._schedule(max(0.0, sent_at + HEARTBEAT - self._clock()))
             return
         code = reply.get("code")
         if code == 409 and isinstance(reply.get("last_session"), int):

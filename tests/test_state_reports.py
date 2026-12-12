@@ -916,3 +916,29 @@ async def test_nothing_after_unload(
     assert sends == []
     assert len(reports_transport.bridge_requests) == 1
     assert the_reporter._unsub_timer is None
+
+
+async def test_the_heartbeat_counts_from_the_send(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    reports_transport: FakeTransport,
+    tv: er.RegistryEntry,
+    clock: list[float],
+) -> None:
+    """Rule 3, at least every 30 s: the time the answer took is not added."""
+    release = asyncio.Event()
+
+    async def slow(action: str, fields: Any, **_: Any) -> dict[str, Any]:
+        reports_transport.bridge_requests.append((action, fields))
+        await release.wait()
+        return {"type": "ack", "ok": True, "accepted": 1, "rejected": []}
+
+    with patch.object(reports_transport, "bridge_request", slow):
+        entry = await set_up_fake(hass, mock_config_entry, {TV: tv.id})
+        await until(lambda: reports_transport.bridge_requests)
+        sent = clock[0]
+        clock[0] += 3
+        release.set()
+        await until(lambda: reporter(entry).last_answer is not None)
+    assert reporter(entry)._due == sent + 30
+    await hass.config_entries.async_unload(entry.entry_id)
