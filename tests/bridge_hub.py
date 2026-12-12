@@ -67,9 +67,18 @@ def _text(value: Any, what: str, *, limit: int = 63, nullable: bool = False) -> 
 class FakeBridgeHub(FakeHub):
     """The fake Hub of the library tests, with the bridge of section 12 on top."""
 
-    def __init__(self, *, capability: bool = True) -> None:
+    def __init__(self, *, capability: bool = True, reports: bool = True) -> None:
         super().__init__()
         self.capability = capability
+        # 13.4: the capabilities device_state and device_state_reports
+        self.reports_capability = reports
+        self.reports: list[dict[str, Any]] = []
+        self.report_answers: list[dict[str, Any]] = []
+        self.report_session: int | None = None
+        self.report_seq: int | None = None
+        self.last_report_at: float | None = None
+        self.device_states: dict[str, dict[str, Any]] = {}
+        self.pending_events: list[dict[str, Any]] = []
         self.auth_enabled = True
         self.tokens: dict[str, str] = {ADMIN_TOKEN: "admin", USER_TOKEN: "user"}
         # Plain devices of the Hub (the inventory fixture), whose names a catalog may not take
@@ -111,9 +120,15 @@ class FakeBridgeHub(FakeHub):
 
     def _refresh_snapshot(self) -> None:
         hub = dict(self.snapshot["hub"])
-        caps = [c for c in hub.get("capabilities", []) if c != "ha_bridge"]
+        caps = [
+            c
+            for c in hub.get("capabilities", [])
+            if c not in ("ha_bridge", "device_state", "device_state_reports")
+        ]
         if self.capability:
             caps.append("ha_bridge")
+        if self.reports_capability:
+            caps.extend(("device_state", "device_state_reports"))
         hub["capabilities"] = caps
         hub["auth_enabled"] = self.auth_enabled
         self.snapshot = {**self.snapshot, "hub": hub}
@@ -153,6 +168,13 @@ class FakeBridgeHub(FakeHub):
             status["capabilities"] = self.snapshot["hub"]["capabilities"]
             status["auth_enabled"] = self.auth_enabled
             return web.json_response(status)
+        if request.path == "/api/device-state" and request.method == "POST":
+            token = request.headers.get("Authorization", "").removeprefix("Bearer ")
+            role = self.tokens.get(token) if self.auth_enabled else "admin"
+            report = await request.json()
+            answer = await self._report(report, ws=None, role=role)
+            status = int(answer.get("code", 200))
+            return web.json_response(answer, status=status)
         if request.path == "/api/inventory" and request.method == "GET":
             return web.json_response({"devices": self.plain_devices + self.inventory_devices()})
         return await super()._http(request)
@@ -168,6 +190,7 @@ class FakeBridgeHub(FakeHub):
                     "name": entry["name"],
                     "type": "HomeAssistant",
                     "source": "ha",
+                    **({"stateSource": "ha"} if entry.get("state") else {}),
                     "group": entry["group"],
                     "area": entry["area"],
                     "ha": {"key": key, "exported": True},
@@ -242,7 +265,130 @@ class FakeBridgeHub(FakeHub):
             self.actions.append(request)
             await self._catalog(ws, request)
             return
+        if action == "device_state":
+            self.actions.append(request)
+            role = self.roles.get(ws) if self.auth_enabled else "admin"
+            report = {k: v for k, v in request.items() if k not in ("action", "msgId")}
+            answer = await self._report(report, ws=ws, role=role)
+            await ws.send_json(
+                {"type": "ack", "action": "device_state", "msgId": request.get("msgId"), **answer}
+            )
+            return
         await super()._handle_action(ws, request)
+
+    # 13.4 Reports
+
+    def _state_source(self, device_id: str) -> str | None:
+        for device in self.plain_devices:
+            if device["id"] == device_id:
+                return device.get("stateSource") or "assumed"
+        for stored in self.ha_devices.values():
+            if stored["id"] == device_id:
+                return "ha" if stored["entry"].get("state") else "assumed"
+        return None
+
+    async def _report(
+        self, report: Any, *, ws: web.WebSocketResponse | None, role: str | None
+    ) -> dict[str, Any]:
+        """Answer a report as 13.4 orders the checks: 400s, 403, 429, 409s, then entries."""
+        self.reports.append({"report": report, "via": "rest" if ws is None else "ws"})
+        answer = self._check_report(report, ws=ws, role=role)
+        self.report_answers.append(answer)
+        # 13.5: the entries that changed, each whole, as one event
+        events, self.pending_events = self.pending_events, []
+        for event in events:
+            await self.push(event)
+        return answer
+
+    def _check_report(
+        self, report: Any, *, ws: web.WebSocketResponse | None, role: str | None
+    ) -> dict[str, Any]:
+        def refuse(code: int, error: str, **fields: Any) -> dict[str, Any]:
+            return {"ok": False, "code": code, "error": error, **fields}
+
+        if not isinstance(report, dict):
+            return refuse(400, "not a JSON object")
+        session, seq, states = report.get("session"), report.get("seq"), report.get("states")
+        for name, value in (("session", session), ("seq", seq)):
+            if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value < 2**53:
+                return refuse(400, f"{name}: an integer from 0 to 2^53 - 1")
+        if "reporter" not in report:
+            return refuse(400, "reporter: missing")
+        if report["reporter"] != "ha":
+            return refuse(400, "plugins report through the plugin protocol")
+        if not isinstance(states, list) or len(states) > 96:
+            return refuse(400, "states: at most 96 entries")
+        names = []
+        for item in states:
+            if not isinstance(item, dict) or not isinstance(item.get("device"), str):
+                return refuse(400, "states: every entry needs a device")
+            names.append(item["device"])
+        if len(set(names)) != len(names):
+            return refuse(400, "states: a device named twice")
+        if role != "admin":
+            return refuse(403, "admin only")
+        if self.instance is not None and (ws is None or ws is not self.bridge):
+            return refuse(403, "reporter ha is the Home Assistant bridge")
+        now = self.clock()
+        if self.last_report_at is not None and now - self.last_report_at < 1:
+            return refuse(429, "too many reports", retry_after=1)
+        assert isinstance(session, int) and isinstance(seq, int)
+        if self.report_session is not None:
+            if session < self.report_session:
+                return refuse(409, "session older", last_session=self.report_session)
+            if session == self.report_session and seq <= (self.report_seq or 0):
+                return refuse(409, "seq not newer", last_seq=self.report_seq)
+        accepted, rejected = 0, []
+        applied: dict[str, dict[str, Any]] = {}
+        for item in states:
+            device = item["device"]
+            source = self._state_source(device)
+            error = None
+            if source is None:
+                error = "device does not exist"
+            elif source != "ha":
+                error = f"state source is {source}"
+            elif not isinstance(item.get("available"), bool):
+                error = "available: required"
+            elif item.get("power") not in ("on", "off", "unknown"):
+                error = "power: on, off or unknown"
+            else:
+                for field, limit in (("input", 63), ("app", 32)):
+                    value = item.get(field)
+                    if value is not None and (
+                        not isinstance(value, str)
+                        or not 1 <= len(value.encode()) <= limit
+                        or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in value)
+                    ):
+                        error = f"{field}: 1 to {limit} bytes of text"
+            if error is not None:
+                rejected.append({"device": device, "error": error})
+                continue
+            accepted += 1
+            entry = {
+                "device": device,
+                "source": "ha",
+                "available": item["available"],
+                "power": item["power"] if item["available"] else "unknown",
+            }
+            for field in ("input", "volume", "muted", "playing", "app", "level"):
+                entry[field] = item.get(field)
+            applied[device] = entry
+        self.report_session, self.report_seq = session, seq
+        self.last_report_at = now
+        changed = [
+            entry for device, entry in applied.items() if self.device_states.get(device) != entry
+        ]
+        # Rule 1: a device reported before and left out now is unknown
+        for device in [d for d in self.device_states if d not in applied]:
+            del self.device_states[device]
+        self.device_states.update(applied)
+        if changed:
+            self._seq += 1
+            self.pending_events.append(
+                {"type": "device_state", "seq": self._seq, "ts": 0, "devices": changed}
+            )
+        return {"ok": True, "accepted": accepted, "rejected": rejected}
 
     # 12.2 Catalog
 
